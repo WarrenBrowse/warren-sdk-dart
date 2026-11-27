@@ -55,7 +55,7 @@ CRATE_DIR=$(cd "$SCRIPT_DIR/.." && pwd -P)
 BIN="$CRATE_DIR/target/release/warrend"
 ROOT_GROUP=$(id -gn root)
 
-[[ -f "$BIN" ]] || die "build the daemon first: (cd '$CRATE_DIR' && cargo build --release)"
+[[ -f "$BIN" ]] || die "build the daemon first: bash '$CRATE_DIR/../../scripts/build-native-release.sh' warrend"
 
 # "<owner uid> <permission bits in octal>" of a path itself, never a link's
 # target. The system stat on macOS: a GNU stat first on PATH reads -f

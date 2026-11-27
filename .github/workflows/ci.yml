@@ -50,6 +50,11 @@ jobs:
           flutter-version: 3.44.2
           channel: stable
       - run: flutter pub get
+      # scripts/build-native-release.sh refuses a macOS build whose Mach-O
+      # dyld would not load (warren-app's beta 1.1.60 shipped one and froze).
+      # The checker only runs on a Mac, so its own tests run here.
+      - name: Mach-O loadability checker unit tests
+        run: python3 scripts/test_check_macho_loadable.py
       # The Riverpod providers are code-generated; the committed *.g.dart must not
       # drift from the annotated source.
       - name: riverpod codegen is up to date

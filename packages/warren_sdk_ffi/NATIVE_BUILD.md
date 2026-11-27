@@ -26,7 +26,7 @@ inside the plugin) and the crate/lib name `warren_sdk_frb`.
 ## Status: wired
 
 The platform folders (`macos/`, `ios/`, `linux/`, `windows/`, `android/`) and
-the vendored `cargokit/` are committed. The macОS path is validated by building
+the vendored `cargokit/` are committed. The macOS path is validated by building
 the example app (`packages/warren_sdk/example`) with `flutter build macos`: the
 podspec script phase compiles `warren_sdk_frb` into `libwarren_sdk_frb.a` and
 force-loads it into the plugin framework, and the in-process engine then loads
@@ -40,8 +40,20 @@ The wire-compatibility gate does not need cargokit. The conformance test builds
 the engine directly:
 
 ```bash
-(cd native/warren_sdk_frb && cargo build --release)
-(cd packages/warren_sdk && flutter test)   # loads the cargo-built library
+bash scripts/build-native-release.sh frb
+(cd packages/warren_sdk && fvm flutter test)   # loads the cargo-built library
 ```
 
-This is exactly what CI does for the golden-vector replay.
+CI does the same for the golden-vector replay, with a plain
+`cargo build --release` because it runs on Linux.
+
+On a Mac, build the release `libwarren_sdk_frb.dylib` and `warrend` through
+that script, never with a bare `cargo build --release`: the release profile's
+`strip = true` makes rustc strip Apple binaries with rust-objcopy, whose string
+table the dyld of macOS 27 can refuse to `dlopen`. The script passes
+`native/macos-release-strip.toml` (Apple's linker does the strip) and then
+runs `scripts/check-macho-loadable.py` on the result.
+
+The cargokit pod path above is not affected: rustc never strips a staticlib,
+and the plugin framework that embeds `libwarren_sdk_frb.a` is linked and
+stripped by Xcode's own tools.

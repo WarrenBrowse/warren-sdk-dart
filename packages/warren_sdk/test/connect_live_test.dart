@@ -26,8 +26,8 @@ void main() {
     () {
       setUpAll(() {
         if (!tryRegisterEngine()) {
-          fail('Build the engine first: cd native/warren_sdk_frb && '
-              'cargo build --release');
+          fail('Build the engine first: '
+              'bash scripts/build-native-release.sh frb');
         }
       });
 

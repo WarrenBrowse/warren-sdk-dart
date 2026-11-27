@@ -19,7 +19,7 @@ void main() {
     // Fail loudly rather than silently skip: the conformance gate must run.
     fail(
       'Native engine library not found at ${engineLibraryPath()}. Build it:\n'
-      '  (cd native/warren_sdk_frb && cargo build --release)\n'
+      '  bash scripts/build-native-release.sh frb\n'
       'or run `melos run gen` then the build.',
     );
   }

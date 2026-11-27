@@ -16,7 +16,7 @@ void main() {
   if (!tryRegisterEngine()) {
     fail(
       'Native engine library not found at ${engineLibraryPath()}. Build it:\n'
-      '  (cd native/warren_sdk_frb && cargo build --release)',
+      '  bash scripts/build-native-release.sh frb',
     );
   }
 
