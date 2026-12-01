@@ -7,6 +7,8 @@ import 'rust/api/datapath.dart'
         ConnectionStateDto,
         MigrationEventDto,
         MigrationOutcomeDto,
+        PinPolicyDto,
+        PinStateDto,
         PortFollowOutcomeDto,
         PortFollowOutcomeKindDto,
         PortFollowPolicyDto,
@@ -52,6 +54,20 @@ WarrenError _mapUntypedDevice(WarrenFfiError error) =>
 BanReason mapBanReason(BanReasonDto? reason) => switch (reason) {
       BanReasonDto.portForwardingAbuse => BanReason.portForwardingAbuse,
       BanReasonDto.other || null => BanReason.other,
+    };
+
+/// Maps the public [PinPolicy] onto the engine's.
+PinPolicyDto pinPolicyToDto(PinPolicy policy) => switch (policy) {
+      PinPolicy.strict => PinPolicyDto.strict,
+      PinPolicy.prefer => PinPolicyDto.prefer,
+    };
+
+/// Maps the engine's pin state onto the public [PinState].
+PinState mapPinState(PinStateDto state) => switch (state) {
+      PinStateDto.onPin => PinState.onPin,
+      PinStateDto.pinnedLocationUnavailable =>
+        PinState.pinnedLocationUnavailable,
+      PinStateDto.outsidePin => PinState.outsidePin,
     };
 
 /// Maps an engine connection-state to the sealed public [ConnectionState].

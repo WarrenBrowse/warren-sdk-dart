@@ -612,6 +612,9 @@ class _FakeProxySession implements WarrenSessionHandle {
   Stream<ConnectionState> get states => const Stream.empty();
   @override
   Stream<MigrationEvent> get migrationEvents => const Stream.empty();
+
+  @override
+  Stream<PinState> get pinStates => Stream.value(PinState.onPin);
   @override
   Future<WarrenForwardedPort> forwardPort(
     ForwardProtocol proto,

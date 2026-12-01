@@ -118,6 +118,7 @@ class FfiClientHandle implements WarrenClientHandle {
           socks5Listen: options.socks5Listen,
           httpListen: options.httpListen,
           dnsServer: options.dnsServer,
+          pinPolicy: pinPolicyToDto(options.pinPolicy),
         );
         final socks5 = await session.socks5Endpoint();
         final http = await session.httpEndpoint();
@@ -173,7 +174,8 @@ class FfiSessionHandle implements WarrenSessionHandle {
         ),
         _migrationEvents = LatestBroadcast(
           session.migrationEvents().map(mapMigrationEvent),
-        );
+        ),
+        _pinStates = LatestBroadcast(session.pinStates().map(mapPinState));
 
   /// Maps the engine state stream, enriching the terminal `Failed` with the
   /// engine's fatal cause. The supervisor latches the cause before publishing
@@ -193,6 +195,7 @@ class FfiSessionHandle implements WarrenSessionHandle {
   final ProxyEndpoints _endpoints;
   final LatestBroadcast<ConnectionState> _states;
   final LatestBroadcast<MigrationEvent> _migrationEvents;
+  final LatestBroadcast<PinState> _pinStates;
 
   @override
   ProxyEndpoints? get endpoints => _endpoints;
@@ -202,6 +205,9 @@ class FfiSessionHandle implements WarrenSessionHandle {
 
   @override
   Stream<MigrationEvent> get migrationEvents => _migrationEvents.stream;
+
+  @override
+  Stream<PinState> get pinStates => _pinStates.stream;
 
   @override
   Future<WarrenForwardedPort> forwardPort(

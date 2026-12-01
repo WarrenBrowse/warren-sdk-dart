@@ -286,6 +286,16 @@ void main() {
       );
     });
 
+    test('pinStates delegates to the session handle', () async {
+      final client = await create();
+      final exit = (await client.listExits()).single;
+      final session = await client.connect(exit);
+
+      handle.session.pinState = PinState.outsidePin;
+
+      expect(await session.pinStates.first, PinState.outsidePin);
+    });
+
     test('dispose releases the handle', () async {
       final client = await create();
       await client.dispose();
@@ -382,6 +392,11 @@ class _FakeSessionHandle implements WarrenSessionHandle {
   Stream<MigrationEvent> get migrationEvents => migrationEvent == null
       ? const Stream.empty()
       : Stream.value(migrationEvent!);
+
+  PinState pinState = PinState.onPin;
+
+  @override
+  Stream<PinState> get pinStates => Stream.value(pinState);
 
   ForwardProtocol? forwardedProto;
   int? forwardedInternalPort;

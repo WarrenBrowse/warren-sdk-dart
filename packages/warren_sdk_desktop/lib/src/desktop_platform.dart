@@ -292,6 +292,10 @@ class DaemonSessionHandle implements WarrenSessionHandle {
   @override
   Stream<MigrationEvent> get migrationEvents => const Stream.empty();
 
+  /// The system-VPN daemon pins nothing through the signed exit list.
+  @override
+  Stream<PinState> get pinStates => Stream.value(PinState.onPin);
+
   @override
   Future<WarrenForwardedPort> forwardPort(
     ForwardProtocol proto,

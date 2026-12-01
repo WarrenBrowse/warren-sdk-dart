@@ -33,12 +33,20 @@ abstract class WarrenClientFrb implements RustOpaqueInterface {
   ///
   /// Connect failures after this returns surface as connection state on the
   /// session, not as an error here.
+  ///
+  /// With no failover list and a `pin_policy`, the exit is pinned through
+  /// the signed exit list instead: every reconnect re-reads it, so an exit a
+  /// rollout withdraws is never redialled, and the policy says whether the
+  /// session waits for it ([`PinPolicyDto::Strict`]) or runs elsewhere
+  /// meanwhile ([`PinPolicyDto::Prefer`]). The session's pin states say
+  /// which.
   Future<WarrenSessionFrb> connectProxy(
       {required String exitPubkeyHex,
       required List<String> failoverExitPubkeysHex,
       required String socks5Listen,
       String? httpListen,
-      String? dnsServer});
+      String? dnsServer,
+      PinPolicyDto? pinPolicy});
 
   /// Builds a client from a mnemonic and the account API configuration.
   ///

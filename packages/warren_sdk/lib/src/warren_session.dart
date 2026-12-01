@@ -28,6 +28,10 @@ class WarrenSession {
   /// so a pinned forwarded port could be kept.
   Stream<MigrationEvent> get migrationEvents => _handle.migrationEvents;
 
+  /// Where the session stands against its pinned exit: under maintenance,
+  /// waited for or run around, or served. See [PinPolicy].
+  Stream<PinState> get pinStates => _handle.pinStates;
+
   /// Forwards an inbound tunnel-side [internalPort] to a local [localTarget]
   /// (`ip:port`) via NAT-PMP, re-mapped automatically across reconnects. The
   /// returned [WarrenForwardedPort] keeps it alive until disposed.

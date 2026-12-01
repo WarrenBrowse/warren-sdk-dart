@@ -119,6 +119,7 @@ class ConnectOptions {
     this.dnsServer,
     this.dnsOverTunnel = true,
     this.failoverExits = const <ExitInfo>[],
+    this.pinPolicy = PinPolicy.strict,
   });
 
   /// Proxy-mode only: the local SOCKS5 listen address. `:0` picks a free port.
@@ -143,6 +144,13 @@ class ConnectOptions {
   /// exit passed to `connect` is always tried first.
   final List<ExitInfo> failoverExits;
 
+  /// Proxy-mode only, without [failoverExits]: what the session does while
+  /// the signed exit list withdraws the exit passed to `connect` (a rollout
+  /// drains it). [PinPolicy.strict], the default, keeps the egress on that
+  /// exit and waits for it; [PinPolicy.prefer] runs through another exit
+  /// meanwhile. The session's `pinStates` say which applies.
+  final PinPolicy pinPolicy;
+
   @override
   bool operator ==(Object other) =>
       other is ConnectOptions &&
@@ -150,7 +158,8 @@ class ConnectOptions {
       other.httpListen == httpListen &&
       other.dnsServer == dnsServer &&
       other.dnsOverTunnel == dnsOverTunnel &&
-      _listEquals(other.failoverExits, failoverExits);
+      _listEquals(other.failoverExits, failoverExits) &&
+      other.pinPolicy == pinPolicy;
 
   @override
   int get hashCode => Object.hash(
@@ -159,7 +168,35 @@ class ConnectOptions {
         dnsServer,
         dnsOverTunnel,
         Object.hashAll(failoverExits),
+        pinPolicy,
       );
+}
+
+/// What a session pinned to one exit does while the signed exit list
+/// withdraws that exit (a rollout drains it, and it refuses every new
+/// session until it is back).
+enum PinPolicy {
+  /// Only the pinned exit: no service while it is withdrawn, a dial as soon
+  /// as it is served again. The egress address never moves.
+  strict,
+
+  /// Another exit, of the pinned exit's own country first, while it is
+  /// withdrawn; back to it once it stayed servable through a hold.
+  prefer,
+}
+
+/// Where a pinned session stands. Carries nothing about the exits, so an app
+/// may show it as is ("your location is under maintenance").
+enum PinState {
+  /// Dialling, or connected, through the pinned exit.
+  onPin,
+
+  /// The pinned exit is under maintenance and the session waits for it.
+  pinnedLocationUnavailable,
+
+  /// The pinned exit is under maintenance and the session runs through
+  /// another exit until it is back.
+  outsidePin,
 }
 
 bool _listEquals<T>(List<T> a, List<T> b) {

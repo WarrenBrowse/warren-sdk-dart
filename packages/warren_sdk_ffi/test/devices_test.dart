@@ -241,6 +241,45 @@ void main() {
       expect(engine.revocationChecks, 0);
     });
 
+    test('a connect pins its exit strictly unless asked to prefer', () async {
+      const exit = ExitInfo(
+        id: 'e1',
+        country: 'RO',
+        city: 'Cluj',
+        supportsIpv6: true,
+      );
+      final client = handle();
+
+      final strict =
+          await client.connect(exit, ConnectMode.proxy, const ConnectOptions());
+      expect(engine.connectedPinPolicy, rust_session.PinPolicyDto.strict);
+      await strict.disconnect();
+
+      final prefer = await client.connect(
+        exit,
+        ConnectMode.proxy,
+        const ConnectOptions(pinPolicy: PinPolicy.prefer),
+      );
+      expect(engine.connectedPinPolicy, rust_session.PinPolicyDto.prefer);
+      await prefer.disconnect();
+    });
+
+    test('a session tells where it stands against its pinned exit', () async {
+      final session = await handle().connect(
+        const ExitInfo(
+          id: 'e1',
+          country: 'RO',
+          city: 'Cluj',
+          supportsIpv6: true,
+        ),
+        ConnectMode.proxy,
+        const ConnectOptions(),
+      );
+
+      expect(await session.pinStates.first, PinState.pinnedLocationUnavailable);
+      await session.disconnect();
+    });
+
     test('a revocation ends a live proxy session on its fatal cause', () async {
       final client = handle();
       final session = await client.connect(
@@ -326,6 +365,8 @@ class _FakeClient implements rust.WarrenClientFrb {
     return revokedAnswer;
   }
 
+  rust_session.PinPolicyDto? connectedPinPolicy;
+
   @override
   Future<rust_session.WarrenSessionFrb> connectProxy({
     required String exitPubkeyHex,
@@ -333,8 +374,11 @@ class _FakeClient implements rust.WarrenClientFrb {
     required String socks5Listen,
     String? httpListen,
     String? dnsServer,
-  }) async =>
-      _FakeSession();
+    rust_session.PinPolicyDto? pinPolicy,
+  }) async {
+    connectedPinPolicy = pinPolicy;
+    return _FakeSession();
+  }
 
   @override
   void dispose() {}
@@ -354,6 +398,11 @@ class _FakeSession implements rust_session.WarrenSessionFrb {
   @override
   Stream<rust_session.MigrationEventDto> migrationEvents() =>
       const Stream.empty();
+
+  @override
+  Stream<rust_session.PinStateDto> pinStates() => Stream.multi(
+        (c) => c.add(rust_session.PinStateDto.pinnedLocationUnavailable),
+      );
 
   @override
   Future<String> socks5Endpoint() async => '127.0.0.1:1080';

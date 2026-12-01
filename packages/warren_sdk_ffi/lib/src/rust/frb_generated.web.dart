@@ -101,6 +101,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       dynamic raw);
 
   @protected
+  RustStreamSink<PinStateDto> dco_decode_StreamSink_pin_state_dto_Sse(
+      dynamic raw);
+
+  @protected
   RustStreamSink<PortFollowOutcomeDto>
       dco_decode_StreamSink_port_follow_outcome_dto_Sse(dynamic raw);
 
@@ -133,6 +137,9 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  PinPolicyDto dco_decode_box_autoadd_pin_policy_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
@@ -217,6 +224,9 @@ abstract class WarrenRustBridgeApiImplPlatform
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  PinPolicyDto? dco_decode_opt_box_autoadd_pin_policy_dto(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -225,6 +235,12 @@ abstract class WarrenRustBridgeApiImplPlatform
   @protected
   WarrenFatalCauseDto? dco_decode_opt_box_autoadd_warren_fatal_cause_dto(
       dynamic raw);
+
+  @protected
+  PinPolicyDto dco_decode_pin_policy_dto(dynamic raw);
+
+  @protected
+  PinStateDto dco_decode_pin_state_dto(dynamic raw);
 
   @protected
   PortFollowOutcomeDto dco_decode_port_follow_outcome_dto(dynamic raw);
@@ -332,6 +348,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<PinStateDto> sse_decode_StreamSink_pin_state_dto_Sse(
+      SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<PortFollowOutcomeDto>
       sse_decode_StreamSink_port_follow_outcome_dto_Sse(
           SseDeserializer deserializer);
@@ -369,6 +389,10 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  PinPolicyDto sse_decode_box_autoadd_pin_policy_dto(
+      SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
@@ -461,6 +485,10 @@ abstract class WarrenRustBridgeApiImplPlatform
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  PinPolicyDto? sse_decode_opt_box_autoadd_pin_policy_dto(
+      SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -469,6 +497,12 @@ abstract class WarrenRustBridgeApiImplPlatform
   @protected
   WarrenFatalCauseDto? sse_decode_opt_box_autoadd_warren_fatal_cause_dto(
       SseDeserializer deserializer);
+
+  @protected
+  PinPolicyDto sse_decode_pin_policy_dto(SseDeserializer deserializer);
+
+  @protected
+  PinStateDto sse_decode_pin_state_dto(SseDeserializer deserializer);
 
   @protected
   PortFollowOutcomeDto sse_decode_port_follow_outcome_dto(
@@ -579,6 +613,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       RustStreamSink<int?> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_StreamSink_pin_state_dto_Sse(
+      RustStreamSink<PinStateDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_StreamSink_port_follow_outcome_dto_Sse(
       RustStreamSink<PortFollowOutcomeDto> self, SseSerializer serializer);
 
@@ -616,6 +654,10 @@ abstract class WarrenRustBridgeApiImplPlatform
   @protected
   void sse_encode_box_autoadd_i_64(
       PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_pin_policy_dto(
+      PinPolicyDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
@@ -713,6 +755,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       PlatformInt64? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_pin_policy_dto(
+      PinPolicyDto? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
@@ -721,6 +767,12 @@ abstract class WarrenRustBridgeApiImplPlatform
   @protected
   void sse_encode_opt_box_autoadd_warren_fatal_cause_dto(
       WarrenFatalCauseDto? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pin_policy_dto(PinPolicyDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pin_state_dto(PinStateDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_port_follow_outcome_dto(

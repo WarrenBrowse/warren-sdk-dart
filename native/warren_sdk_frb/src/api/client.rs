@@ -280,6 +280,13 @@ impl WarrenClientFrb {
     ///
     /// Connect failures after this returns surface as connection state on the
     /// session, not as an error here.
+    ///
+    /// With no failover list and a `pin_policy`, the exit is pinned through
+    /// the signed exit list instead: every reconnect re-reads it, so an exit a
+    /// rollout withdraws is never redialled, and the policy says whether the
+    /// session waits for it ([`PinPolicyDto::Strict`]) or runs elsewhere
+    /// meanwhile ([`PinPolicyDto::Prefer`]). The session's pin states say
+    /// which.
     pub async fn connect_proxy(
         &self,
         exit_pubkey_hex: String,
@@ -287,6 +294,7 @@ impl WarrenClientFrb {
         socks5_listen: String,
         http_listen: Option<String>,
         dns_server: Option<String>,
+        pin_policy: Option<crate::api::datapath::PinPolicyDto>,
     ) -> Result<WarrenSessionFrb, WarrenFfiError> {
         let directory = self
             .inner
@@ -331,7 +339,24 @@ impl WarrenClientFrb {
             credentials: None,
         };
 
-        let handle = if failover_exit_pubkeys_hex.is_empty() {
+        let handle = if let (true, Some(policy)) = (failover_exit_pubkeys_hex.is_empty(), pin_policy)
+        {
+            if primary.dns_disabled && cfg.dns_server.is_none() {
+                return Err(map_sdk_error(warren_sdk::SdkError::ExitDnsDisabled));
+            }
+            let listeners = warren_sdk::ProxyListeners::bind(&cfg)
+                .await
+                .map_err(map_sdk_error)?;
+            Arc::clone(&self.inner)
+                .start_proxy_supervised_pinned(
+                    warren_sdk::ExitPin::ExitKey(primary.exit_ed25519_pubkey),
+                    crate::api::datapath::pin_policy(policy),
+                    &listeners,
+                    cfg.dns_server,
+                )
+                .await
+                .map_err(map_sdk_error)?
+        } else if failover_exit_pubkeys_hex.is_empty() {
             self.inner
                 .start_proxy_supervised(&Circuit::SingleHop(primary), &cfg)
                 .await

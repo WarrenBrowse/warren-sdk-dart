@@ -21,6 +21,48 @@ use warren_sdk::{
 use crate::api::error::{WarrenErrorKind, WarrenFfiError};
 use crate::frb_generated::StreamSink;
 
+/// What a pinned session does while the signed exit list withdraws its exit,
+/// mirrored from [`warren_sdk::PinPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinPolicyDto {
+    /// Only the pinned exit: no service while it is withdrawn, a dial as soon
+    /// as it is served again. The egress never moves.
+    Strict,
+    /// Another exit (its own country first) while the pinned one is
+    /// withdrawn, back to it once it stayed servable through the hold.
+    Prefer,
+}
+
+/// Where a pinned session stands, mirrored from [`warren_sdk::PinState`].
+/// Carries nothing about the exits, so an app may show it as is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinStateDto {
+    /// Dialling, or connected, through the pinned exit.
+    OnPin,
+    /// The pinned exit is under maintenance and the session waits for it.
+    PinnedLocationUnavailable,
+    /// The pinned exit is under maintenance and the session runs through
+    /// another exit until it is back.
+    OutsidePin,
+}
+
+#[frb(ignore)]
+pub(crate) fn pin_policy(policy: PinPolicyDto) -> warren_sdk::PinPolicy {
+    match policy {
+        PinPolicyDto::Strict => warren_sdk::PinPolicy::Strict,
+        PinPolicyDto::Prefer => warren_sdk::PinPolicy::Prefer,
+    }
+}
+
+#[frb(ignore)]
+pub(crate) fn pin_state_dto(state: warren_sdk::PinState) -> PinStateDto {
+    match state {
+        warren_sdk::PinState::OnPin => PinStateDto::OnPin,
+        warren_sdk::PinState::PinnedLocationUnavailable => PinStateDto::PinnedLocationUnavailable,
+        warren_sdk::PinState::OutsidePin => PinStateDto::OutsidePin,
+    }
+}
+
 /// Lifecycle state of a connection, mirrored for Dart as a plain enum.
 pub enum ConnectionStateDto {
     /// The initial connect attempt is in flight.
@@ -271,6 +313,7 @@ pub struct WarrenSessionFrb {
     /// What every client of the listeners presents; they refuse anyone else.
     credentials: warren_sdk::net::ProxyCredentials,
     state_rx: Receiver<ConnectionState>,
+    pin_rx: Receiver<warren_sdk::PinState>,
     migration_rx: Receiver<Option<MigrationEvent>>,
     /// The definitive cause latched when the supervisor gives up, or `None`
     /// while it is healing. Set once, alongside the terminal `Failed` state.
@@ -293,6 +336,7 @@ impl WarrenSessionFrb {
         let http = handle.http_addr().map(|addr| addr.to_string());
         let credentials = handle.credentials().clone();
         let state_rx = handle.watch_state();
+        let pin_rx = handle.watch_pin_state();
         let migration_rx = handle.watch_migration();
         let fatal_rx = handle.watch_fatal();
         // Egress liveness probe (doc 62 item 5): a drained/half-swapped
@@ -315,6 +359,7 @@ impl WarrenSessionFrb {
             http,
             credentials,
             state_rx,
+            pin_rx,
             migration_rx,
             fatal_rx,
             egress_rx,
@@ -355,6 +400,20 @@ impl WarrenSessionFrb {
         while rx.changed().await.is_ok() {
             let state = *rx.borrow();
             if sink.add(to_dto(state)).is_err() {
+                break;
+            }
+        }
+    }
+
+    /// Streams where a pinned session stands, the current state first. A
+    /// session opened on a fixed exit (failover) stays `OnPin`.
+    pub async fn pin_states(&self, sink: StreamSink<PinStateDto>) {
+        let mut rx = self.pin_rx.clone();
+        if sink.add(pin_state_dto(*rx.borrow_and_update())).is_err() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if sink.add(pin_state_dto(*rx.borrow_and_update())).is_err() {
                 break;
             }
         }

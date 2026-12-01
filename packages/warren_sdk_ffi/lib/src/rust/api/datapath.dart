@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ban_reason_dto`, `fatal_to_dto`, `migration_to_dto`, `new`, `new`, `outcome_to_dto`, `to_dto`, `to_engine`, `to_engine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `ban_reason_dto`, `fatal_to_dto`, `migration_to_dto`, `new`, `new`, `outcome_to_dto`, `pin_policy`, `pin_state_dto`, `to_dto`, `to_engine`, `to_engine`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<WarrenForwardedPortFrb>>
 abstract class WarrenForwardedPortFrb implements RustOpaqueInterface {
@@ -87,6 +87,10 @@ abstract class WarrenSessionFrb implements RustOpaqueInterface {
   /// for a pinned-port conflict). Emits the latest event first, if any, so a
   /// late listener still sees an in-flight migration.
   Stream<MigrationEventDto> migrationEvents();
+
+  /// Streams where a pinned session stands, the current state first. A
+  /// session opened on a fixed exit (failover) stays `OnPin`.
+  Stream<PinStateDto> pinStates();
 
   /// The password every client of the endpoints presents. A per-session
   /// secret: keep it out of logs and anything another account can read.
@@ -190,6 +194,34 @@ enum MigrationOutcomeDto {
   /// Every candidate conflicted with a pinned port rule: the migration was
   /// cancelled and the client stays on the draining exit, keeping its port.
   cancelledPortConflict,
+  ;
+}
+
+/// What a pinned session does while the signed exit list withdraws its exit,
+/// mirrored from [`warren_sdk::PinPolicy`].
+enum PinPolicyDto {
+  /// Only the pinned exit: no service while it is withdrawn, a dial as soon
+  /// as it is served again. The egress never moves.
+  strict,
+
+  /// Another exit (its own country first) while the pinned one is
+  /// withdrawn, back to it once it stayed servable through the hold.
+  prefer,
+  ;
+}
+
+/// Where a pinned session stands, mirrored from [`warren_sdk::PinState`].
+/// Carries nothing about the exits, so an app may show it as is.
+enum PinStateDto {
+  /// Dialling, or connected, through the pinned exit.
+  onPin,
+
+  /// The pinned exit is under maintenance and the session waits for it.
+  pinnedLocationUnavailable,
+
+  /// The pinned exit is under maintenance and the session runs through
+  /// another exit until it is back.
+  outsidePin,
   ;
 }
 

@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1631435856;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -87313362;
 
 // Section: executor
 
@@ -185,6 +185,8 @@ fn wire__crate__api__client__WarrenClientFrb_connect_proxy_impl(
             let api_socks5_listen = <String>::sse_decode(&mut deserializer);
             let api_http_listen = <Option<String>>::sse_decode(&mut deserializer);
             let api_dns_server = <Option<String>>::sse_decode(&mut deserializer);
+            let api_pin_policy =
+                <Option<crate::api::datapath::PinPolicyDto>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::error::WarrenFfiError>(
@@ -213,6 +215,7 @@ fn wire__crate__api__client__WarrenClientFrb_connect_proxy_impl(
                             api_socks5_listen,
                             api_http_listen,
                             api_dns_server,
+                            api_pin_policy,
                         )
                         .await?;
                         Ok(output_ok)
@@ -1686,6 +1689,71 @@ fn wire__crate__api__datapath__WarrenSessionFrb_migration_events_impl(
         },
     )
 }
+fn wire__crate__api__datapath__WarrenSessionFrb_pin_states_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "WarrenSessionFrb_pin_states",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<WarrenSessionFrb>,
+            >>::sse_decode(&mut deserializer);
+            let api_sink = <StreamSink<
+                crate::api::datapath::PinStateDto,
+                flutter_rust_bridge::for_generated::SseCodec,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = Result::<_, ()>::Ok({
+                            crate::api::datapath::WarrenSessionFrb::pin_states(
+                                &*api_that_guard,
+                                api_sink,
+                            )
+                            .await;
+                        })?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__datapath__WarrenSessionFrb_proxy_password_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2216,6 +2284,16 @@ impl SseDecode for StreamSink<Option<u16>, flutter_rust_bridge::for_generated::S
 }
 
 impl SseDecode
+    for StreamSink<crate::api::datapath::PinStateDto, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
+impl SseDecode
     for StreamSink<
         crate::api::datapath::PortFollowOutcomeDto,
         flutter_rust_bridge::for_generated::SseCodec,
@@ -2561,6 +2639,19 @@ impl SseDecode for Option<i64> {
     }
 }
 
+impl SseDecode for Option<crate::api::datapath::PinPolicyDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::datapath::PinPolicyDto>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2593,6 +2684,31 @@ impl SseDecode for Option<crate::api::datapath::WarrenFatalCauseDto> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for crate::api::datapath::PinPolicyDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::datapath::PinPolicyDto::Strict,
+            1 => crate::api::datapath::PinPolicyDto::Prefer,
+            _ => unreachable!("Invalid variant for PinPolicyDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::datapath::PinStateDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::datapath::PinStateDto::OnPin,
+            1 => crate::api::datapath::PinStateDto::PinnedLocationUnavailable,
+            2 => crate::api::datapath::PinStateDto::OutsidePin,
+            _ => unreachable!("Invalid variant for PinStateDto: {}", inner),
+        };
     }
 }
 
@@ -2939,40 +3055,46 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__datapath__WarrenSessionFrb_proxy_password_impl(
+        30 => wire__crate__api__datapath__WarrenSessionFrb_pin_states_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__datapath__WarrenSessionFrb_proxy_username_impl(
+        31 => wire__crate__api__datapath__WarrenSessionFrb_proxy_password_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__datapath__WarrenSessionFrb_socks5_endpoint_impl(
+        32 => wire__crate__api__datapath__WarrenSessionFrb_proxy_username_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__datapath__WarrenSessionFrb_states_impl(
+        33 => wire__crate__api__datapath__WarrenSessionFrb_socks5_endpoint_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__identity__address_from_mnemonic_impl(
+        34 => wire__crate__api__datapath__WarrenSessionFrb_states_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__identity__generate_mnemonic_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__identity__sign_request_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__identity__ss58_decode_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__identity__ss58_encode_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__identity__address_from_mnemonic_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        36 => wire__crate__api__identity__generate_mnemonic_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__identity__sign_request_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__identity__ss58_decode_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__identity__ss58_encode_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3309,6 +3431,49 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::datapath::MigrationOutcomeDto
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::datapath::PinPolicyDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Strict => 0.into_dart(),
+            Self::Prefer => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::datapath::PinPolicyDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::datapath::PinPolicyDto>
+    for crate::api::datapath::PinPolicyDto
+{
+    fn into_into_dart(self) -> crate::api::datapath::PinPolicyDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::datapath::PinStateDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::OnPin => 0.into_dart(),
+            Self::PinnedLocationUnavailable => 1.into_dart(),
+            Self::OutsidePin => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::datapath::PinStateDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::datapath::PinStateDto>
+    for crate::api::datapath::PinStateDto
+{
+    fn into_into_dart(self) -> crate::api::datapath::PinStateDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::datapath::PortFollowOutcomeDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3600,6 +3765,15 @@ impl SseEncode
 }
 
 impl SseEncode for StreamSink<Option<u16>, flutter_rust_bridge::for_generated::SseCodec> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
+impl SseEncode
+    for StreamSink<crate::api::datapath::PinStateDto, flutter_rust_bridge::for_generated::SseCodec>
+{
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         unimplemented!("")
@@ -3921,6 +4095,16 @@ impl SseEncode for Option<i64> {
     }
 }
 
+impl SseEncode for Option<crate::api::datapath::PinPolicyDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::datapath::PinPolicyDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3948,6 +4132,39 @@ impl SseEncode for Option<crate::api::datapath::WarrenFatalCauseDto> {
         if let Some(value) = self {
             <crate::api::datapath::WarrenFatalCauseDto>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::datapath::PinPolicyDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::datapath::PinPolicyDto::Strict => 0,
+                crate::api::datapath::PinPolicyDto::Prefer => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::datapath::PinStateDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::datapath::PinStateDto::OnPin => 0,
+                crate::api::datapath::PinStateDto::PinnedLocationUnavailable => 1,
+                crate::api::datapath::PinStateDto::OutsidePin => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

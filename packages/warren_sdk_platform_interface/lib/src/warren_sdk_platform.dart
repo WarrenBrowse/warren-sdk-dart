@@ -250,6 +250,11 @@ abstract interface class WarrenSessionHandle {
   /// The live connection-state stream (broadcast, latest-state on listen).
   Stream<ConnectionState> get states;
 
+  /// Where the session stands against its pinned exit (broadcast,
+  /// latest-state on listen). A session that does not pin through the signed
+  /// exit list (failover, system-VPN) stays [PinState.onPin].
+  Stream<PinState> get pinStates;
+
   /// The maintenance-migration event stream (broadcast, latest event on
   /// listen; nothing is delivered before the first drain advisory). Richer
   /// than the bare [Draining] connection state: each [MigrationEvent] carries

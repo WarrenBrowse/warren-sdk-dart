@@ -73,7 +73,7 @@ class WarrenRustBridge extends BaseEntrypoint<WarrenRustBridgeApi,
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -1631435856;
+  int get rustContentHash => -87313362;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -97,7 +97,8 @@ abstract class WarrenRustBridgeApi extends BaseApi {
       required List<String> failoverExitPubkeysHex,
       required String socks5Listen,
       String? httpListen,
-      String? dnsServer});
+      String? dnsServer,
+      PinPolicyDto? pinPolicy});
 
   Future<WarrenClientFrb> crateApiClientWarrenClientFrbCreate(
       {required String mnemonic,
@@ -195,6 +196,9 @@ abstract class WarrenRustBridgeApi extends BaseApi {
       {required WarrenSessionFrb that});
 
   Stream<MigrationEventDto> crateApiDatapathWarrenSessionFrbMigrationEvents(
+      {required WarrenSessionFrb that});
+
+  Stream<PinStateDto> crateApiDatapathWarrenSessionFrbPinStates(
       {required WarrenSessionFrb that});
 
   Future<String> crateApiDatapathWarrenSessionFrbProxyPassword(
@@ -324,7 +328,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       required List<String> failoverExitPubkeysHex,
       required String socks5Listen,
       String? httpListen,
-      String? dnsServer}) {
+      String? dnsServer,
+      PinPolicyDto? pinPolicy}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
@@ -335,6 +340,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_String(socks5Listen, serializer);
         sse_encode_opt_String(httpListen, serializer);
         sse_encode_opt_String(dnsServer, serializer);
+        sse_encode_opt_box_autoadd_pin_policy_dto(pinPolicy, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 3, port: port_);
       },
@@ -350,7 +356,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         failoverExitPubkeysHex,
         socks5Listen,
         httpListen,
-        dnsServer
+        dnsServer,
+        pinPolicy
       ],
       apiImpl: this,
     ));
@@ -365,7 +372,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
           "failoverExitPubkeysHex",
           "socks5Listen",
           "httpListen",
-          "dnsServer"
+          "dnsServer",
+          "pinPolicy"
         ],
       );
 
@@ -1168,6 +1176,36 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       );
 
   @override
+  Stream<PinStateDto> crateApiDatapathWarrenSessionFrbPinStates(
+      {required WarrenSessionFrb that}) {
+    final sink = RustStreamSink<PinStateDto>();
+    unawaited(handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerWarrenSessionFrb(
+            that, serializer);
+        sse_encode_StreamSink_pin_state_dto_Sse(sink, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 30, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: null,
+      ),
+      constMeta: kCrateApiDatapathWarrenSessionFrbPinStatesConstMeta,
+      argValues: [that, sink],
+      apiImpl: this,
+    )));
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiDatapathWarrenSessionFrbPinStatesConstMeta =>
+      const TaskConstMeta(
+        debugName: "WarrenSessionFrb_pin_states",
+        argNames: ["that", "sink"],
+      );
+
+  @override
   Future<String> crateApiDatapathWarrenSessionFrbProxyPassword(
       {required WarrenSessionFrb that}) {
     return handler.executeNormal(NormalTask(
@@ -1176,7 +1214,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerWarrenSessionFrb(
             that, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 30, port: port_);
+            funcId: 31, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1203,7 +1241,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerWarrenSessionFrb(
             that, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 31, port: port_);
+            funcId: 32, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1230,7 +1268,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerWarrenSessionFrb(
             that, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 32, port: port_);
+            funcId: 33, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1259,7 +1297,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
             that, serializer);
         sse_encode_StreamSink_connection_state_dto_Sse(sink, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 33, port: port_);
+            funcId: 34, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -1286,7 +1324,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(mnemonic, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 34, port: port_);
+            funcId: 35, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1310,7 +1348,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 35, port: port_);
+            funcId: 36, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1346,7 +1384,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_u_64(timestamp, serializer);
         sse_encode_String(nonceHex, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 36, port: port_);
+            funcId: 37, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_signed_request,
@@ -1378,7 +1416,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(address, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 37, port: port_);
+            funcId: 38, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1402,7 +1440,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(publicKeyHex, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 38, port: port_);
+            funcId: 39, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1552,6 +1590,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  RustStreamSink<PinStateDto> dco_decode_StreamSink_pin_state_dto_Sse(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
   RustStreamSink<PortFollowOutcomeDto>
       dco_decode_StreamSink_port_follow_outcome_dto_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -1622,6 +1667,12 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
+  }
+
+  @protected
+  PinPolicyDto dco_decode_box_autoadd_pin_policy_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_pin_policy_dto(raw);
   }
 
   @protected
@@ -1828,6 +1879,12 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  PinPolicyDto? dco_decode_opt_box_autoadd_pin_policy_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_pin_policy_dto(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
@@ -1846,6 +1903,18 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     return raw == null
         ? null
         : dco_decode_box_autoadd_warren_fatal_cause_dto(raw);
+  }
+
+  @protected
+  PinPolicyDto dco_decode_pin_policy_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PinPolicyDto.values[raw as int];
+  }
+
+  @protected
+  PinStateDto dco_decode_pin_state_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PinStateDto.values[raw as int];
   }
 
   @protected
@@ -2081,6 +2150,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  RustStreamSink<PinStateDto> sse_decode_StreamSink_pin_state_dto_Sse(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   RustStreamSink<PortFollowOutcomeDto>
       sse_decode_StreamSink_port_follow_outcome_dto_Sse(
           SseDeserializer deserializer) {
@@ -2155,6 +2231,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  PinPolicyDto sse_decode_box_autoadd_pin_policy_dto(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_pin_policy_dto(deserializer));
   }
 
   @protected
@@ -2428,6 +2511,18 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  PinPolicyDto? sse_decode_opt_box_autoadd_pin_policy_dto(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_pin_policy_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2459,6 +2554,20 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     } else {
       return null;
     }
+  }
+
+  @protected
+  PinPolicyDto sse_decode_pin_policy_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PinPolicyDto.values[inner];
+  }
+
+  @protected
+  PinStateDto sse_decode_pin_state_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PinStateDto.values[inner];
   }
 
   @protected
@@ -2733,6 +2842,19 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  void sse_encode_StreamSink_pin_state_dto_Sse(
+      RustStreamSink<PinStateDto> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+        self.setupAndSerialize(
+            codec: SseCodec(
+          decodeSuccessData: sse_decode_pin_state_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        )),
+        serializer);
+  }
+
+  @protected
   void sse_encode_StreamSink_port_follow_outcome_dto_Sse(
       RustStreamSink<PortFollowOutcomeDto> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2810,6 +2932,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       PlatformInt64 self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_pin_policy_dto(
+      PinPolicyDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_pin_policy_dto(self, serializer);
   }
 
   @protected
@@ -3046,6 +3175,17 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_pin_policy_dto(
+      PinPolicyDto? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_pin_policy_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3074,6 +3214,18 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     if (self != null) {
       sse_encode_box_autoadd_warren_fatal_cause_dto(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_pin_policy_dto(PinPolicyDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_pin_state_dto(PinStateDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -3221,19 +3373,28 @@ class WarrenClientFrbImpl extends RustOpaque implements WarrenClientFrb {
   ///
   /// Connect failures after this returns surface as connection state on the
   /// session, not as an error here.
+  ///
+  /// With no failover list and a `pin_policy`, the exit is pinned through
+  /// the signed exit list instead: every reconnect re-reads it, so an exit a
+  /// rollout withdraws is never redialled, and the policy says whether the
+  /// session waits for it ([`PinPolicyDto::Strict`]) or runs elsewhere
+  /// meanwhile ([`PinPolicyDto::Prefer`]). The session's pin states say
+  /// which.
   Future<WarrenSessionFrb> connectProxy(
           {required String exitPubkeyHex,
           required List<String> failoverExitPubkeysHex,
           required String socks5Listen,
           String? httpListen,
-          String? dnsServer}) =>
+          String? dnsServer,
+          PinPolicyDto? pinPolicy}) =>
       WarrenRustBridge.instance.api.crateApiClientWarrenClientFrbConnectProxy(
           that: this,
           exitPubkeyHex: exitPubkeyHex,
           failoverExitPubkeysHex: failoverExitPubkeysHex,
           socks5Listen: socks5Listen,
           httpListen: httpListen,
-          dnsServer: dnsServer);
+          dnsServer: dnsServer,
+          pinPolicy: pinPolicy);
 
   /// Permanently deletes the account bound to this identity (signed
   /// `DELETE /v1/account`). App stores require an in-app account-deletion path.
@@ -3478,6 +3639,13 @@ class WarrenSessionFrbImpl extends RustOpaque implements WarrenSessionFrb {
   /// late listener still sees an in-flight migration.
   Stream<MigrationEventDto> migrationEvents() => WarrenRustBridge.instance.api
           .crateApiDatapathWarrenSessionFrbMigrationEvents(
+        that: this,
+      );
+
+  /// Streams where a pinned session stands, the current state first. A
+  /// session opened on a fixed exit (failover) stays `OnPin`.
+  Stream<PinStateDto> pinStates() =>
+      WarrenRustBridge.instance.api.crateApiDatapathWarrenSessionFrbPinStates(
         that: this,
       );
 

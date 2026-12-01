@@ -168,6 +168,14 @@ void main() {
       );
     });
 
+    test('a connect pins its exit strictly unless asked otherwise', () {
+      expect(const ConnectOptions().pinPolicy, PinPolicy.strict);
+      expect(
+        const ConnectOptions(pinPolicy: PinPolicy.prefer),
+        isNot(equals(const ConnectOptions())),
+      );
+    });
+
     test('ConnectOptions equality is value-based', () {
       expect(const ConnectOptions(), equals(const ConnectOptions()));
       expect(
