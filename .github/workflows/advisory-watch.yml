@@ -88,7 +88,8 @@ jobs:
             echo "::error::osv-scanner exited $rc"
             exit "$rc"
           fi
-          python3 scripts/ci/advisory_watch.py --scope cargo-main "${args[@]}" --osv "$osv"
+          python3 scripts/ci/advisory_watch.py --scope cargo-main \
+            --accept-from .cargo/audit.toml "${args[@]}" --osv "$osv"
 
       - name: Dart lock
         if: success() || failure()
