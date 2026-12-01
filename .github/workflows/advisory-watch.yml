@@ -1,0 +1,107 @@
+# The only place a newly published advisory is reported (workspace contract,
+# warren-workspace shared/ci/README.md).
+#
+# An advisory is published upstream on nobody's schedule. Here each finding
+# against a lock this repo commits becomes one issue (label `advisory-watch`),
+# closed by the scan that stops seeing it, and the run stays green: it goes red
+# only when a scanner cannot produce a report.
+#
+# The committed locks are native/warren_sdk_frb/Cargo.lock,
+# native/warrend/Cargo.lock and the vendored cargokit build tool's pubspec.lock
+# (the root pub workspace lock is not committed).
+name: Advisory watch
+
+on:
+  schedule:
+    - cron: "53 5 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: advisory-watch
+  cancel-in-progress: false
+
+env:
+  OSV_SCANNER_VERSION: 2.3.2
+  OSV_SCANNER_SHA256: 03d800073a330d053047b26ff4484136d866aee4f486e12fb82aa452bd4002ca
+
+jobs:
+  watch:
+    name: Scan the lockfiles and sync the advisory issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # `cargo tree` resolves both crates against the engine they pin, with the
+      # siblings ci.yml's engine jobs lay out. cargo audit and osv-scanner read
+      # the locks alone.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-engine-build
+        with:
+          token: ${{ secrets.VECTORS_TOKEN }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Install osv-scanner
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl -fsSL -o "$bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "$OSV_SCANNER_SHA256  $bin/osv-scanner" | sha256sum -c -
+          chmod 755 "$bin/osv-scanner"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # Both scanners read both Rust locks in one invocation, so one advisory
+      # is one issue.
+      - name: Rust locks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=()
+          osv_locks=()
+          for lock in native/warren_sdk_frb/Cargo.lock native/warrend/Cargo.lock; do
+            tag="$(basename "$(dirname "$lock")")"
+            out="$RUNNER_TEMP/audit-$tag.json"
+            # Exit 1 means findings; an unreadable report still fails below.
+            cargo audit --json --file "$lock" > "$out" || true
+            args+=(--cargo-audit "$lock=$out")
+            # The crates actually built, as cargo-deny sees them.
+            tree="$RUNNER_TEMP/tree-$tag.txt"
+            cargo tree --locked --manifest-path "$(dirname "$lock")/Cargo.toml" --workspace \
+              --target all -e normal,build,dev --prefix none --format '{p}' > "$tree"
+            args+=(--graph "$tree")
+            osv_locks+=(--lockfile="$lock")
+          done
+          osv="$RUNNER_TEMP/osv-cargo.json"
+          rc=0
+          osv-scanner scan source --format json "${osv_locks[@]}" > "$osv" || rc=$?
+          # 0: nothing found, 1: findings. Anything else is a scan that failed.
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::osv-scanner exited $rc"
+            exit "$rc"
+          fi
+          python3 scripts/ci/advisory_watch.py --scope cargo-main "${args[@]}" --osv "$osv"
+
+      - name: Dart lock
+        if: success() || failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          lock=packages/warren_sdk_ffi/cargokit/build_tool/pubspec.lock
+          osv="$RUNNER_TEMP/osv-pub.json"
+          rc=0
+          osv-scanner scan source --format json --lockfile="$lock" > "$osv" || rc=$?
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::osv-scanner exited $rc for $lock"
+            exit "$rc"
+          fi
+          python3 scripts/ci/advisory_watch.py --scope osv --osv "$osv"
