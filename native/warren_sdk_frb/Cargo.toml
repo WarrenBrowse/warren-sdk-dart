@@ -18,7 +18,7 @@ crate-type = ["cdylib", "staticlib"]
 # For local co-development against a working copy of the engine, use the
 # documented gitignored path override (see the repo README, "Local co-development")
 # so this pin stays the single source of truth for CI and releases.
-warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "f784afb51ae49e09050fa1fa8df8f3697f95efb5" }
+warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "3680e05615605192ae3974c1f091a77e5748df22" }
 
 flutter_rust_bridge = "=2.12.0"
 anyhow = "1"
