@@ -65,6 +65,7 @@ PinPolicyDto pinPolicyToDto(PinPolicy policy) => switch (policy) {
 /// Maps the engine's pin state onto the public [PinState].
 PinState mapPinState(PinStateDto state) => switch (state) {
       PinStateDto.onPin => PinState.onPin,
+      PinStateDto.connecting => PinState.connecting,
       PinStateDto.pinnedLocationUnavailable =>
         PinState.pinnedLocationUnavailable,
       PinStateDto.outsidePin => PinState.outsidePin,

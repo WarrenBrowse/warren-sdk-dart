@@ -117,6 +117,12 @@ jobs:
         # "Bumping the engine" steps).
         run: cargo build --release --locked
         working-directory: native/warren_sdk_frb
+      - name: bridge mapping unit tests
+        # The Rust side of each engine-to-DTO mapping. --release reuses the
+        # dependency tree the build above compiled, so only the bridge's own
+        # test harness is built.
+        run: cargo test --release --locked --lib
+        working-directory: native/warren_sdk_frb
       - name: replay golden vectors through the Dart facade
         run: flutter test
         working-directory: packages/warren_sdk

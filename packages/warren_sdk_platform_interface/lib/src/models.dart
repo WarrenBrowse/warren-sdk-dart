@@ -188,8 +188,14 @@ enum PinPolicy {
 /// Where a pinned session stands. Carries nothing about the exits, so an app
 /// may show it as is ("your location is under maintenance").
 enum PinState {
-  /// Dialling, or connected, through the pinned exit.
+  /// A session through the pinned exit is up.
   onPin,
+
+  /// The pinned exit is being dialled: no session yet, and no traffic leaves
+  /// through it. An app shows the session as still connecting, never as up.
+  /// A pinned exit that does not answer stays here until the signed exit list
+  /// marks it stale, then the state moves to [pinnedLocationUnavailable].
+  connecting,
 
   /// The pinned exit is under maintenance and the session waits for it.
   pinnedLocationUnavailable,

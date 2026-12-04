@@ -37,8 +37,12 @@ pub enum PinPolicyDto {
 /// Carries nothing about the exits, so an app may show it as is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinStateDto {
-    /// Dialling, or connected, through the pinned exit.
+    /// A session through the pinned exit is up.
     OnPin,
+    /// No session yet: the pinned exit is being dialled and no traffic
+    /// leaves through it. A pinned exit that does not answer stays here
+    /// until the signed exit list marks it stale.
+    Connecting,
     /// The pinned exit is under maintenance and the session waits for it.
     PinnedLocationUnavailable,
     /// The pinned exit is under maintenance and the session runs through
@@ -58,6 +62,7 @@ pub(crate) fn pin_policy(policy: PinPolicyDto) -> warren_sdk::PinPolicy {
 pub(crate) fn pin_state_dto(state: warren_sdk::PinState) -> PinStateDto {
     match state {
         warren_sdk::PinState::OnPin => PinStateDto::OnPin,
+        warren_sdk::PinState::Connecting => PinStateDto::Connecting,
         warren_sdk::PinState::PinnedLocationUnavailable => PinStateDto::PinnedLocationUnavailable,
         warren_sdk::PinState::OutsidePin => PinStateDto::OutsidePin,
     }
@@ -641,11 +646,25 @@ impl WarrenForwardedPortFrb {
 #[cfg(test)]
 mod tests {
     use super::{
-        fatal_to_dto, outcome_to_dto, BanReasonDto, PortFollowOutcomeKindDto, WarrenFatalCauseDto,
+        fatal_to_dto, outcome_to_dto, pin_state_dto, BanReasonDto, PinStateDto,
+        PortFollowOutcomeKindDto, WarrenFatalCauseDto,
     };
     use warren_sdk::api::BanReasonCode;
     use warren_sdk::transport::FatalCause;
-    use warren_sdk::PortFollowOutcome;
+    use warren_sdk::{PinState, PortFollowOutcome};
+
+    #[test]
+    fn each_pin_state_crosses_the_bridge_as_its_own_value() {
+        // Connecting must not fold into OnPin: an app would then show a
+        // session up while no traffic leaves through the pinned exit.
+        assert_eq!(pin_state_dto(PinState::OnPin), PinStateDto::OnPin);
+        assert_eq!(pin_state_dto(PinState::Connecting), PinStateDto::Connecting);
+        assert_eq!(
+            pin_state_dto(PinState::PinnedLocationUnavailable),
+            PinStateDto::PinnedLocationUnavailable
+        );
+        assert_eq!(pin_state_dto(PinState::OutsidePin), PinStateDto::OutsidePin);
+    }
 
     #[test]
     fn an_entitlement_refusal_crosses_the_bridge_with_what_was_presented() {

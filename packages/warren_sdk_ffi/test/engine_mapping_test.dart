@@ -355,6 +355,27 @@ void main() {
     });
   });
 
+  group('mapPinState', () {
+    test('maps each engine pin state to its own public value', () {
+      expect(mapPinState(PinStateDto.onPin), PinState.onPin);
+      // Connecting must stay distinct from onPin: an app would otherwise show
+      // a session up while no traffic leaves through the pinned exit.
+      expect(mapPinState(PinStateDto.connecting), PinState.connecting);
+      expect(
+        mapPinState(PinStateDto.pinnedLocationUnavailable),
+        PinState.pinnedLocationUnavailable,
+      );
+      expect(mapPinState(PinStateDto.outsidePin), PinState.outsidePin);
+    });
+
+    test('every engine pin state has a public counterpart', () {
+      expect(
+        PinStateDto.values.map(mapPinState).toSet(),
+        PinState.values.toSet(),
+      );
+    });
+  });
+
   group('mapFatalCause', () {
     test('maps each engine fatal cause to its own distinct public kind', () {
       // The taxonomy must NOT collapse: a consumer has to tell "renew the
