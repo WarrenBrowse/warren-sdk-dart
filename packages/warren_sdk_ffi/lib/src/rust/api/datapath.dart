@@ -213,8 +213,13 @@ enum PinPolicyDto {
 /// Where a pinned session stands, mirrored from [`warren_sdk::PinState`].
 /// Carries nothing about the exits, so an app may show it as is.
 enum PinStateDto {
-  /// Dialling, or connected, through the pinned exit.
+  /// A session through the pinned exit is up.
   onPin,
+
+  /// No session yet: the pinned exit is being dialled and no traffic
+  /// leaves through it. A pinned exit that does not answer stays here
+  /// until the signed exit list marks it stale.
+  connecting,
 
   /// The pinned exit is under maintenance and the session waits for it.
   pinnedLocationUnavailable,

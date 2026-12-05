@@ -2705,8 +2705,9 @@ impl SseDecode for crate::api::datapath::PinStateDto {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::datapath::PinStateDto::OnPin,
-            1 => crate::api::datapath::PinStateDto::PinnedLocationUnavailable,
-            2 => crate::api::datapath::PinStateDto::OutsidePin,
+            1 => crate::api::datapath::PinStateDto::Connecting,
+            2 => crate::api::datapath::PinStateDto::PinnedLocationUnavailable,
+            3 => crate::api::datapath::PinStateDto::OutsidePin,
             _ => unreachable!("Invalid variant for PinStateDto: {}", inner),
         };
     }
@@ -3456,8 +3457,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::datapath::PinStateDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::OnPin => 0.into_dart(),
-            Self::PinnedLocationUnavailable => 1.into_dart(),
-            Self::OutsidePin => 2.into_dart(),
+            Self::Connecting => 1.into_dart(),
+            Self::PinnedLocationUnavailable => 2.into_dart(),
+            Self::OutsidePin => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4157,8 +4159,9 @@ impl SseEncode for crate::api::datapath::PinStateDto {
         <i32>::sse_encode(
             match self {
                 crate::api::datapath::PinStateDto::OnPin => 0,
-                crate::api::datapath::PinStateDto::PinnedLocationUnavailable => 1,
-                crate::api::datapath::PinStateDto::OutsidePin => 2,
+                crate::api::datapath::PinStateDto::Connecting => 1,
+                crate::api::datapath::PinStateDto::PinnedLocationUnavailable => 2,
+                crate::api::datapath::PinStateDto::OutsidePin => 3,
                 _ => {
                     unimplemented!("");
                 }
