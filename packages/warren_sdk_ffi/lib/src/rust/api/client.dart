@@ -9,7 +9,7 @@ import 'device.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `device_refusal`, `err`, `first_session_error`, `map_client_error`, `map_sdk_error`, `parse_device_id`, `relay_to_dto`
+// These functions are ignored because they are not marked as `pub`: `bridge_admission`, `device_refusal`, `err`, `first_session_error`, `map_client_error`, `map_sdk_error`, `parse_device_id`, `relay_to_dto`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<WarrenClientFrb>>
 abstract class WarrenClientFrb implements RustOpaqueInterface {

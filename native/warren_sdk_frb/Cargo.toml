@@ -33,6 +33,10 @@ tokio = { version = "1", features = ["sync", "net", "time", "rt"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["sync", "net", "time", "rt", "rt-multi-thread", "macros"] }
+# The engine's fake token exit and issuer, at the engine rev the crate pins,
+# so a test reads which setup request the bridge's client sends.
+warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "470cc9d5fade5568a0751ec4e32217402dbba0a4" }
+ed25519-dalek = "2"
 
 # `frb_expand` is set by flutter_rust_bridge_codegen during its cargo-expand pass
 # to exclude the generated module; register it so it is not an unexpected cfg.
@@ -74,3 +78,6 @@ warrenguard-config = { path = "../../../warrenguard/crates/warrenguard-config" }
 warrenguard-route-split = { path = "../../../warrenguard/crates/warrenguard-route-split" }
 warrenguard-killswitch-os = { path = "../../../warrenguard/crates/warrenguard-killswitch-os" }
 warrenguard-pump = { path = "../../../warrenguard/crates/warrenguard-pump" }
+# Only the test support's NAT-PMP harness pulls it; patched with the rest so
+# the graph keeps one copy of the protocol crate it shares.
+warrenguard-natpmp-server = { path = "../../../warrenguard/crates/warrenguard-natpmp-server" }
