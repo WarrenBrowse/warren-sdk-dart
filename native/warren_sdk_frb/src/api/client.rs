@@ -222,7 +222,9 @@ impl WarrenClientFrb {
         Ok(resp.expires_at)
     }
 
-    /// Redeems a voucher and returns the new expiry (Unix seconds).
+    /// Redeems a voucher and returns the new expiry (Unix seconds), read from
+    /// the wallet's signed subscription once the voucher is spent: the
+    /// unsigned register answer does not carry it.
     pub async fn redeem_voucher(&self, secret: String) -> Result<u64, WarrenFfiError> {
         let req = RegisterAccountRequest {
             // The request DTO's pubkey is the validated `PubkeySs58` newtype;
@@ -241,7 +243,7 @@ impl WarrenClientFrb {
         let resp = self
             .inner
             .api()
-            .register(&req)
+            .redeem(&req)
             .await
             .map_err(map_client_error)?;
         Ok(resp.expires_at)
