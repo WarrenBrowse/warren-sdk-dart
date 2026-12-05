@@ -1676,6 +1676,12 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  PinStateDto dco_decode_box_autoadd_pin_state_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_pin_state_dto(raw);
+  }
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -1885,6 +1891,12 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  PinStateDto? dco_decode_opt_box_autoadd_pin_state_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_pin_state_dto(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
@@ -2020,14 +2032,16 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   WarrenFfiError dco_decode_warren_ffi_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return WarrenFfiError(
       kind: dco_decode_warren_error_kind(arr[0]),
       message: dco_decode_String(arr[1]),
       ban: dco_decode_opt_box_autoadd_ban_refusal_dto(arr[2]),
       clockSkew: dco_decode_opt_box_autoadd_clock_skew_dto(arr[3]),
       device: dco_decode_opt_box_autoadd_device_refusal_dto(arr[4]),
+      fatal: dco_decode_opt_box_autoadd_warren_fatal_cause_dto(arr[5]),
+      pinState: dco_decode_opt_box_autoadd_pin_state_dto(arr[6]),
     );
   }
 
@@ -2238,6 +2252,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_pin_policy_dto(deserializer));
+  }
+
+  @protected
+  PinStateDto sse_decode_box_autoadd_pin_state_dto(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_pin_state_dto(deserializer));
   }
 
   @protected
@@ -2523,6 +2544,18 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  PinStateDto? sse_decode_opt_box_autoadd_pin_state_dto(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_pin_state_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2684,12 +2717,17 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     var var_clockSkew = sse_decode_opt_box_autoadd_clock_skew_dto(deserializer);
     var var_device =
         sse_decode_opt_box_autoadd_device_refusal_dto(deserializer);
+    var var_fatal =
+        sse_decode_opt_box_autoadd_warren_fatal_cause_dto(deserializer);
+    var var_pinState = sse_decode_opt_box_autoadd_pin_state_dto(deserializer);
     return WarrenFfiError(
         kind: var_kind,
         message: var_message,
         ban: var_ban,
         clockSkew: var_clockSkew,
-        device: var_device);
+        device: var_device,
+        fatal: var_fatal,
+        pinState: var_pinState);
   }
 
   @protected
@@ -2942,6 +2980,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  void sse_encode_box_autoadd_pin_state_dto(
+      PinStateDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_pin_state_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_16(self, serializer);
@@ -3186,6 +3231,17 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_pin_state_dto(
+      PinStateDto? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_pin_state_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3325,6 +3381,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     sse_encode_opt_box_autoadd_ban_refusal_dto(self.ban, serializer);
     sse_encode_opt_box_autoadd_clock_skew_dto(self.clockSkew, serializer);
     sse_encode_opt_box_autoadd_device_refusal_dto(self.device, serializer);
+    sse_encode_opt_box_autoadd_warren_fatal_cause_dto(self.fatal, serializer);
+    sse_encode_opt_box_autoadd_pin_state_dto(self.pinState, serializer);
   }
 }
 
@@ -3371,8 +3429,13 @@ class WarrenClientFrbImpl extends RustOpaque implements WarrenClientFrb {
   /// exit that connects and only rotates to the next candidate when the current
   /// one fails to (re)establish, so one broken exit no longer wedges the session.
   ///
-  /// Connect failures after this returns surface as connection state on the
-  /// session, not as an error here.
+  /// Returns once the first session carries the listeners' clients, at
+  /// most [`warren_sdk::FIRST_SESSION_WITHIN`] after the listeners are
+  /// bound: a request sent then is carried. A refusal that no redial heals
+  /// fails it at once with the engine's cause (`fatal`), and a bound that
+  /// passes fails it with where the datapath stood (`pin_state`); either
+  /// way the datapath is torn down. Failures after this returns surface as
+  /// connection state on the session, not as an error here.
   ///
   /// With no failover list and a `pin_policy`, the exit is pinned through
   /// the signed exit list instead: every reconnect re-reads it, so an exit a

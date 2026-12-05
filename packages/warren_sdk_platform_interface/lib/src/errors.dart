@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 
+import 'connection_state.dart' show WarrenFatalCause;
 import 'port_follow.dart' show BanReason;
 
 /// The sealed error type for every failure surfaced by the SDK.
@@ -128,9 +129,31 @@ final class WarrenDiscoveryError extends WarrenError {
 }
 
 /// The tunnel or datapath failed (handshake, transport, multihop, TUN setup).
-final class WarrenTunnelError extends WarrenError {
+base class WarrenTunnelError extends WarrenError {
   /// Creates a tunnel error.
   const WarrenTunnelError({required super.code, required super.message});
+}
+
+/// A connect whose first session the exit refused for good: no redial
+/// helps, and [cause] names what the user acts on (renew the subscription,
+/// free a device, set the clock to automatic, update the app).
+final class WarrenConnectRefusedError extends WarrenTunnelError {
+  /// Creates the refusal.
+  const WarrenConnectRefusedError({required this.cause, required super.message})
+      : super(code: 'tunnel/refused');
+
+  /// Why the exit refused.
+  final WarrenFatalCause cause;
+}
+
+/// A connect that found no session within its bound because the signed exit
+/// list withdraws the pinned location (a maintenance) and the pin policy lets
+/// no other exit carry the session. Not a refusal: a later connect, or the
+/// `prefer` policy, may succeed.
+final class WarrenLocationUnavailableError extends WarrenTunnelError {
+  /// Creates the maintenance error.
+  const WarrenLocationUnavailableError({required super.message})
+      : super(code: 'tunnel/location-unavailable');
 }
 
 /// A privileged-mode failure: the daemon or network extension is missing,

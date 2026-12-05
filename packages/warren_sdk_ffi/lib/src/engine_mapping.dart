@@ -26,7 +26,18 @@ final BigInt _softDrainSentinel = (BigInt.one << 64) - BigInt.one;
 /// it into the matching subtype with a stable, machine-readable code. A ban
 /// refusal becomes a [WarrenAccountBannedError], a clock refusal a
 /// [WarrenClockSkewError], and a device registry refusal its own device error.
-WarrenError mapEngineError(WarrenFfiError error) => switch (error.device) {
+WarrenError mapEngineError(WarrenFfiError error) =>
+    switch ((error.fatal, error.pinState)) {
+      (final WarrenFatalCauseDto fatal, _) => WarrenConnectRefusedError(
+          cause: mapFatalCause(fatal)!,
+          message: error.message,
+        ),
+      (null, PinStateDto.pinnedLocationUnavailable) =>
+        WarrenLocationUnavailableError(message: error.message),
+      _ => _mapDevice(error),
+    };
+
+WarrenError _mapDevice(WarrenFfiError error) => switch (error.device) {
       DeviceRefusalDto.revoked => const WarrenDeviceRevokedError(),
       DeviceRefusalDto.limitReached => const WarrenDeviceLimitReachedError(),
       DeviceRefusalDto.invalidId => const WarrenInvalidDeviceIdError(),
@@ -99,6 +110,7 @@ WarrenFatalCause? mapFatalCause(WarrenFatalCauseDto? cause) => switch (cause) {
       WarrenFatalCauseDto.banned => WarrenFatalCause.banned,
       WarrenFatalCauseDto.noReachableEntry => WarrenFatalCause.noReachableEntry,
       WarrenFatalCauseDto.clockSkew => WarrenFatalCause.clockSkew,
+      WarrenFatalCauseDto.updateRequired => WarrenFatalCause.updateRequired,
     };
 
 /// Maps an engine exit DTO to the public [ExitInfo].

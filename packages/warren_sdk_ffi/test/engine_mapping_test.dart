@@ -38,6 +38,51 @@ void main() {
     });
   });
 
+  group('mapEngineError types a connect whose first session failed', () {
+    test('a refusal as WarrenConnectRefusedError with its cause', () {
+      final mapped = mapEngineError(
+        const WarrenFfiError(
+          kind: WarrenErrorKind.tunnel,
+          message: 'the session was refused for good (NotAuthorized)',
+          fatal: WarrenFatalCauseDto.notAuthorized,
+        ),
+      );
+
+      expect(mapped, isA<WarrenTunnelError>());
+      final refused = mapped as WarrenConnectRefusedError;
+      expect(refused.code, 'tunnel/refused');
+      expect(refused.cause, WarrenFatalCause.notAuthorized);
+      expect(refused.message, 'the session was refused for good (NotAuthorized)');
+    });
+
+    test('a withdrawn pinned location as WarrenLocationUnavailableError', () {
+      final mapped = mapEngineError(
+        const WarrenFfiError(
+          kind: WarrenErrorKind.tunnel,
+          message: 'no session came up within 30 s',
+          pinState: PinStateDto.pinnedLocationUnavailable,
+        ),
+      );
+
+      expect(mapped, isA<WarrenTunnelError>());
+      expect(mapped, isA<WarrenLocationUnavailableError>());
+      expect(mapped.code, 'tunnel/location-unavailable');
+    });
+
+    test('an exit that did not answer within the bound stays untyped', () {
+      final mapped = mapEngineError(
+        const WarrenFfiError(
+          kind: WarrenErrorKind.tunnel,
+          message: 'no session came up within 30 s',
+          pinState: PinStateDto.connecting,
+        ),
+      );
+
+      expect(mapped.runtimeType, WarrenTunnelError);
+      expect(mapped.code, 'tunnel/engine');
+    });
+  });
+
   group('mapEngineError types a ban refusal', () {
     test('as a WarrenAccountBannedError, still a WarrenApiError', () {
       final mapped = mapEngineError(
@@ -404,6 +449,10 @@ void main() {
         mapFatalCause(WarrenFatalCauseDto.clockSkew),
         WarrenFatalCause.clockSkew,
       );
+      expect(
+        mapFatalCause(WarrenFatalCauseDto.updateRequired),
+        WarrenFatalCause.updateRequired,
+      );
       // Every engine kind reaches its own public kind: no two collapse.
       final mapped = WarrenFatalCauseDto.values.map(mapFatalCause).toList();
       expect(mapped.toSet().length, WarrenFatalCauseDto.values.length);
@@ -443,6 +492,17 @@ void main() {
         failed.message,
         "no entry relay is reachable on this network's address families; "
         'change network, or unpin an entry country this network cannot reach',
+      );
+    });
+
+    test('a seal below the exits floor says to update the app', () {
+      final failed = connectionFailed(WarrenFatalCause.updateRequired);
+
+      expect(failed.code, 'tunnel/update-required');
+      expect(
+        failed.message,
+        'the exits refuse the encryption this version can offer; update the '
+        'app',
       );
     });
 

@@ -113,12 +113,24 @@ class WarrenFfiError implements FrbException {
   /// device identifier argument was malformed (warren-core doc 115).
   final DeviceRefusalDto? device;
 
+  /// Present when a connect's first session was refused for good: the
+  /// engine's cause, the one a session's `fatal_cause` reads. No redial
+  /// helps; the user acts on the cause.
+  final WarrenFatalCauseDto? fatal;
+
+  /// Present when a connect found no session within its bound: where the
+  /// datapath stood then. `PinnedLocationUnavailable` says the signed exit
+  /// list withdraws the pinned location (maintenance).
+  final PinStateDto? pinState;
+
   const WarrenFfiError({
     required this.kind,
     required this.message,
     this.ban,
     this.clockSkew,
     this.device,
+    this.fatal,
+    this.pinState,
   });
 
   @override
@@ -127,7 +139,9 @@ class WarrenFfiError implements FrbException {
       message.hashCode ^
       ban.hashCode ^
       clockSkew.hashCode ^
-      device.hashCode;
+      device.hashCode ^
+      fatal.hashCode ^
+      pinState.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -138,5 +152,7 @@ class WarrenFfiError implements FrbException {
           message == other.message &&
           ban == other.ban &&
           clockSkew == other.clockSkew &&
-          device == other.device;
+          device == other.device &&
+          fatal == other.fatal &&
+          pinState == other.pinState;
 }

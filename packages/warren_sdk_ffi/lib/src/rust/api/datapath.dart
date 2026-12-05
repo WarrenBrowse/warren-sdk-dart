@@ -365,5 +365,9 @@ enum WarrenFatalCauseDto {
   /// setup: the device clock is wrong. The user sets the date and time to
   /// automatic; renewing does not help.
   clockSkew,
+
+  /// The exits refuse the seal suite this build offers (their seal floor
+  /// is above it): only an update of the app reaches them.
+  updateRequired,
   ;
 }

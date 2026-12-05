@@ -113,6 +113,15 @@ void main() {
       expect(e.fatalCause, WarrenFatalCause.clockSkew);
     });
 
+    test('carries a seal below the exits floor by its name', () {
+      final e = parse({
+        'kind': 'tunnel',
+        'message': 'update',
+        'fatalCause': 'updateRequired',
+      });
+      expect(e.fatalCause, WarrenFatalCause.updateRequired);
+    });
+
     test('reads a fatal cause this client does not know as a refusal', () {
       // Still definitive: read as retryable, it would loop a fatal forever.
       final e = parse({

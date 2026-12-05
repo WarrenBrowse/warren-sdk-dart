@@ -55,7 +55,7 @@ Daemon to app (events):
 | `type` | Fields | Meaning |
 |---|---|---|
 | `state` | `state` (`connecting`/`connected`/`reconnecting`/`draining`/`failed`/`disconnected`) | Connection-state transition. |
-| `error` | `kind` (`identity`/`api`/`discovery`/`tunnel`/`privilege`), `message` (redacted), `clockSkew?`, `fatalCause?` | A failure; never carries key, address or IP. A `fatalCause` (`notAuthorized`, `deviceLimit`, `banned`, `policyRefused`, `noReachableEntry`, `deviceRevoked`) is definitive: the client reads it as a terminal failed state. `deviceRevoked` is also sent once, mid-session, when the configured device is revoked from another device of the account; the app then disconnects, forgets the device and asks for the recovery phrase. |
+| `error` | `kind` (`identity`/`api`/`discovery`/`tunnel`/`privilege`), `message` (redacted), `clockSkew?`, `fatalCause?` | A failure; never carries key, address or IP. A `fatalCause` (`notAuthorized`, `deviceLimit`, `banned`, `policyRefused`, `noReachableEntry`, `clockSkew`, `updateRequired`, `deviceRevoked`) is definitive: the client reads it as a terminal failed state. `deviceRevoked` is also sent once, mid-session, when the configured device is revoked from another device of the account; the app then disconnects, forgets the device and asks for the recovery phrase. |
 
 ## Daemon responsibilities (the privileged, gated half)
 

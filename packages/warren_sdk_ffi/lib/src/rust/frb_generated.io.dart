@@ -140,6 +140,9 @@ abstract class WarrenRustBridgeApiImplPlatform
   PinPolicyDto dco_decode_box_autoadd_pin_policy_dto(dynamic raw);
 
   @protected
+  PinStateDto dco_decode_box_autoadd_pin_state_dto(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -223,6 +226,9 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   PinPolicyDto? dco_decode_opt_box_autoadd_pin_policy_dto(dynamic raw);
+
+  @protected
+  PinStateDto? dco_decode_opt_box_autoadd_pin_state_dto(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
@@ -393,6 +399,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       SseDeserializer deserializer);
 
   @protected
+  PinStateDto sse_decode_box_autoadd_pin_state_dto(
+      SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -484,6 +494,10 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   PinPolicyDto? sse_decode_opt_box_autoadd_pin_policy_dto(
+      SseDeserializer deserializer);
+
+  @protected
+  PinStateDto? sse_decode_opt_box_autoadd_pin_state_dto(
       SseDeserializer deserializer);
 
   @protected
@@ -658,6 +672,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       PinPolicyDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_pin_state_dto(
+      PinStateDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
 
   @protected
@@ -755,6 +773,10 @@ abstract class WarrenRustBridgeApiImplPlatform
   @protected
   void sse_encode_opt_box_autoadd_pin_policy_dto(
       PinPolicyDto? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_pin_state_dto(
+      PinStateDto? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);

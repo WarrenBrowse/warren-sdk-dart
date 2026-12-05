@@ -109,6 +109,10 @@ enum WarrenFatalCause {
   /// renewing does not help.
   clockSkew,
 
+  /// The exits refuse the seal suite this build offers (their seal floor is
+  /// above it): only an update of the app reaches them.
+  updateRequired,
+
   /// This install's device was revoked from another device of the account
   /// (warren-core doc 115). The app disconnects, forgets the device identity
   /// and asks for the recovery phrase again.
@@ -174,6 +178,7 @@ ConnectionFailed connectionFailed(WarrenFatalCause? cause) => ConnectionFailed(
         WarrenFatalCause.banned => 'tunnel/banned',
         WarrenFatalCause.noReachableEntry => 'tunnel/no-reachable-entry',
         WarrenFatalCause.clockSkew => 'tunnel/clock-skew',
+        WarrenFatalCause.updateRequired => 'tunnel/update-required',
         WarrenFatalCause.deviceRevoked => 'tunnel/device-revoked',
       },
       message: switch (cause) {
@@ -193,6 +198,9 @@ ConnectionFailed connectionFailed(WarrenFatalCause? cause) => ConnectionFailed(
         WarrenFatalCause.clockSkew =>
           "two servers refused this device's time; set the date and time to "
               'automatic',
+        WarrenFatalCause.updateRequired =>
+          'the exits refuse the encryption this version can offer; update the '
+              'app',
         WarrenFatalCause.deviceRevoked =>
           'this device was disconnected from another device of the account; '
               'sign in again with the recovery phrase',

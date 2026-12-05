@@ -115,9 +115,12 @@ pub enum WarrenFatalCauseDto {
     /// setup: the device clock is wrong. The user sets the date and time to
     /// automatic; renewing does not help.
     ClockSkew,
+    /// The exits refuse the seal suite this build offers (their seal floor
+    /// is above it): only an update of the app reaches them.
+    UpdateRequired,
 }
 
-fn fatal_to_dto(cause: FatalCause) -> WarrenFatalCauseDto {
+pub(crate) fn fatal_to_dto(cause: FatalCause) -> WarrenFatalCauseDto {
     match cause {
         FatalCause::NotAuthorized => WarrenFatalCauseDto::NotAuthorized,
         FatalCause::DeviceLimit => WarrenFatalCauseDto::DeviceLimit,
@@ -125,6 +128,7 @@ fn fatal_to_dto(cause: FatalCause) -> WarrenFatalCauseDto {
         FatalCause::Banned => WarrenFatalCauseDto::Banned,
         FatalCause::NoReachableEntry => WarrenFatalCauseDto::NoReachableEntry,
         FatalCause::ClockSkew => WarrenFatalCauseDto::ClockSkew,
+        FatalCause::UpdateRequired => WarrenFatalCauseDto::UpdateRequired,
         // `FatalCause` is `#[non_exhaustive]`. A future fatal kind is still a
         // definitive refusal (never retryable), so surface it as the opaque
         // `PolicyRefused` rather than dropping the "stop" signal.
@@ -492,6 +496,8 @@ impl WarrenSessionFrb {
             ban: None,
             clock_skew: None,
             device: None,
+            fatal: None,
+            pin_state: None,
         })?;
         let guard = self.handle.lock().expect("session mutex poisoned");
         let handle = guard.as_ref().ok_or(WarrenFfiError {
@@ -500,6 +506,8 @@ impl WarrenSessionFrb {
             ban: None,
             clock_skew: None,
             device: None,
+            fatal: None,
+            pin_state: None,
         })?;
         let config = PortFollowConfig {
             policy: policy.to_engine(),
@@ -723,6 +731,12 @@ mod tests {
         assert_eq!(
             fatal_to_dto(FatalCause::ClockSkew),
             WarrenFatalCauseDto::ClockSkew
+        );
+        // A seal below the exits' floor is healed by an update, never by
+        // the account: it must not read as an opaque policy refusal.
+        assert_eq!(
+            fatal_to_dto(FatalCause::UpdateRequired),
+            WarrenFatalCauseDto::UpdateRequired
         );
         // The taxonomy must not collapse to one kind: a subscription rejection
         // has to stay distinguishable from a device-limit one for the client.

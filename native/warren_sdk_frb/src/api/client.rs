@@ -14,11 +14,12 @@ use warren_sdk::discovery::{Relay, VerifiedExit};
 use warren_sdk::identity::WarrenIdentity;
 use warren_sdk::net::ProxyConfig;
 use warren_sdk::{
-    Circuit, DefaultClient, FileGenerationStore, FileServerKeyStore, SdkError, WarrenClient,
+    Circuit, DefaultClient, FileGenerationStore, FileServerKeyStore, FirstSessionError, SdkError,
+    WarrenClient,
 };
 use zeroize::Zeroize;
 
-use crate::api::datapath::{ban_reason_dto, WarrenSessionFrb};
+use crate::api::datapath::{ban_reason_dto, fatal_to_dto, pin_state_dto, WarrenSessionFrb};
 use crate::api::device::{device_list_to_dto, device_platform_for, DeviceListDto};
 use crate::api::error::{
     BanRefusalDto, ClockSkewDto, DeviceRefusalDto, WarrenErrorKind, WarrenFfiError,
@@ -36,6 +37,8 @@ fn err(kind: WarrenErrorKind, message: impl Into<String>) -> WarrenFfiError {
         ban: None,
         clock_skew: None,
         device: None,
+        fatal: None,
+        pin_state: None,
     }
 }
 
@@ -278,8 +281,13 @@ impl WarrenClientFrb {
     /// exit that connects and only rotates to the next candidate when the current
     /// one fails to (re)establish, so one broken exit no longer wedges the session.
     ///
-    /// Connect failures after this returns surface as connection state on the
-    /// session, not as an error here.
+    /// Returns once the first session carries the listeners' clients, at
+    /// most [`warren_sdk::FIRST_SESSION_WITHIN`] after the listeners are
+    /// bound: a request sent then is carried. A refusal that no redial heals
+    /// fails it at once with the engine's cause (`fatal`), and a bound that
+    /// passes fails it with where the datapath stood (`pin_state`); either
+    /// way the datapath is torn down. Failures after this returns surface as
+    /// connection state on the session, not as an error here.
     ///
     /// With no failover list and a `pin_policy`, the exit is pinned through
     /// the signed exit list instead: every reconnect re-reads it, so an exit a
@@ -339,7 +347,8 @@ impl WarrenClientFrb {
             credentials: None,
         };
 
-        let handle = if let (true, Some(policy)) = (failover_exit_pubkeys_hex.is_empty(), pin_policy)
+        let handle = if let (true, Some(policy)) =
+            (failover_exit_pubkeys_hex.is_empty(), pin_policy)
         {
             if primary.dns_disabled && cfg.dns_server.is_none() {
                 return Err(map_sdk_error(warren_sdk::SdkError::ExitDnsDisabled));
@@ -373,6 +382,13 @@ impl WarrenClientFrb {
                 .await
                 .map_err(map_sdk_error)?
         };
+        // The handle answers once the listeners are bound, before any session:
+        // wait for the first one, so a connect that returns can carry, and a
+        // refused one says why. Dropping the handle on an error tears it down.
+        handle
+            .first_session(warren_sdk::FIRST_SESSION_WITHIN)
+            .await
+            .map_err(first_session_error)?;
         Ok(WarrenSessionFrb::new(handle))
     }
 
@@ -514,6 +530,25 @@ fn map_client_error(error: ClientError) -> WarrenFfiError {
     }
 }
 
+/// How a connect whose first session did not come up crosses the bridge: a
+/// refusal with the engine's cause, a bound that passed with where the
+/// datapath stood.
+fn first_session_error(error: FirstSessionError) -> WarrenFfiError {
+    let base = err(WarrenErrorKind::Tunnel, error.to_string());
+    match error {
+        FirstSessionError::Refused(cause) => WarrenFfiError {
+            fatal: Some(fatal_to_dto(cause)),
+            ..base
+        },
+        FirstSessionError::NotWithin { pin, .. } => WarrenFfiError {
+            pin_state: Some(pin_state_dto(pin)),
+            ..base
+        },
+        // `#[non_exhaustive]`: a future outcome crosses untyped.
+        _ => base,
+    }
+}
+
 fn map_sdk_error(error: SdkError) -> WarrenFfiError {
     // An account API failure keeps the typed refusals (ban, clock) it carries.
     let error = match error {
@@ -536,8 +571,10 @@ mod tests {
     use warren_sdk::api::{BanReasonCode, ClientError};
     use warren_sdk::SdkError;
 
-    use super::{map_client_error, map_sdk_error, WarrenClientFrb, DEVICE_FILE};
-    use crate::api::datapath::BanReasonDto;
+    use super::{
+        first_session_error, map_client_error, map_sdk_error, WarrenClientFrb, DEVICE_FILE,
+    };
+    use crate::api::datapath::{BanReasonDto, PinStateDto, WarrenFatalCauseDto};
     use crate::api::error::{DeviceRefusalDto, WarrenErrorKind, WarrenFfiError};
     use crate::api::identity::generate_mnemonic;
 
@@ -558,6 +595,46 @@ mod tests {
             app_version.map(str::to_owned),
         )
         .await
+    }
+
+    /// A connect the exit refused for good carries the engine's cause, so the
+    /// app names it instead of reporting a tunnel that never came up.
+    #[test]
+    fn a_refused_first_session_crosses_with_its_fatal_cause() {
+        let error = first_session_error(warren_sdk::FirstSessionError::Refused(
+            warren_sdk::transport::FatalCause::NotAuthorized,
+        ));
+
+        assert!(matches!(error.kind, WarrenErrorKind::Tunnel));
+        assert_eq!(error.fatal, Some(WarrenFatalCauseDto::NotAuthorized));
+        assert_eq!(error.pin_state, None);
+    }
+
+    /// A pinned location in maintenance is told apart from an exit that
+    /// does not answer.
+    #[test]
+    fn a_first_session_not_within_its_bound_crosses_with_the_pin_state() {
+        let error = first_session_error(warren_sdk::FirstSessionError::NotWithin {
+            within: std::time::Duration::from_secs(30),
+            pin: warren_sdk::PinState::PinnedLocationUnavailable,
+        });
+
+        assert!(matches!(error.kind, WarrenErrorKind::Tunnel));
+        assert_eq!(error.fatal, None);
+        assert_eq!(
+            error.pin_state,
+            Some(PinStateDto::PinnedLocationUnavailable)
+        );
+        assert!(error.message.contains("30 s"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_datapath_that_stopped_before_its_first_session_crosses_untyped() {
+        let error = first_session_error(warren_sdk::FirstSessionError::Stopped);
+
+        assert!(matches!(error.kind, WarrenErrorKind::Tunnel));
+        assert_eq!(error.fatal, None);
+        assert_eq!(error.pin_state, None);
     }
 
     /// Unwraps a bridge result; the bridge error has no `Debug` on purpose.

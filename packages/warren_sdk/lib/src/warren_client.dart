@@ -131,12 +131,20 @@ class WarrenClient {
   /// Opens a connection to [exit].
   ///
   /// In [ConnectMode.proxy] (default) the engine runs in-process and the
-  /// returned session exposes local proxy endpoints. In
-  /// [ConnectMode.systemVpn] the privileged datapath captures all OS traffic.
+  /// returned session exposes local proxy endpoints. It returns once the
+  /// first session is up (within 30 seconds), so a request sent through the
+  /// endpoints then is carried. In [ConnectMode.systemVpn] the privileged
+  /// datapath captures all OS traffic.
   ///
-  /// Throws a [WarrenTunnelError] on handshake or transport failure, or a
-  /// [WarrenPrivilegeError] if system-VPN mode is requested but the privileged
-  /// component is unavailable.
+  /// Throws a [WarrenConnectRefusedError] as soon as the exit refuses the
+  /// session for good, with the [WarrenFatalCause] the user acts on; a
+  /// [WarrenLocationUnavailableError] when the signed exit list withdraws the
+  /// pinned location and the pin policy lets no other exit carry it; another
+  /// [WarrenTunnelError] when no session came up within the bound or the
+  /// handshake failed; a [WarrenPrivilegeError] if system-VPN mode is
+  /// requested but the privileged component is unavailable. After a throw,
+  /// nothing is left running. Failures after it returns arrive on the
+  /// session's `states`.
   Future<WarrenSession> connect(
     ExitInfo exit, {
     ConnectMode mode = ConnectMode.proxy,

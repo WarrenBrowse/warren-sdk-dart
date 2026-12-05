@@ -5,7 +5,7 @@
 //! parsing strings and without pulling in a code-generated union (freezed).
 //! Messages are already redacted by the engine (no key, address or IP).
 
-use crate::api::datapath::BanReasonDto;
+use crate::api::datapath::{BanReasonDto, PinStateDto, WarrenFatalCauseDto};
 
 /// Category of a redacted failure crossing the bridge.
 pub enum WarrenErrorKind {
@@ -36,6 +36,14 @@ pub struct WarrenFfiError {
     /// Present when the account's device registry refused the call, or a
     /// device identifier argument was malformed (warren-core doc 115).
     pub device: Option<DeviceRefusalDto>,
+    /// Present when a connect's first session was refused for good: the
+    /// engine's cause, the one a session's `fatal_cause` reads. No redial
+    /// helps; the user acts on the cause.
+    pub fatal: Option<WarrenFatalCauseDto>,
+    /// Present when a connect found no session within its bound: where the
+    /// datapath stood then. `PinnedLocationUnavailable` says the signed exit
+    /// list withdraws the pinned location (maintenance).
+    pub pin_state: Option<PinStateDto>,
 }
 
 /// A device registry refusal (warren-core doc 115), typed for Dart.

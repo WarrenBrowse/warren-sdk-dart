@@ -131,6 +131,9 @@ pub enum WireFatalCause {
     /// Two different exits refused this device's time: the device clock is
     /// wrong, and the user sets the date and time to automatic.
     ClockSkew,
+    /// The exits refuse the seal suite this build offers (their seal floor
+    /// is above it): only an update reaches them.
+    UpdateRequired,
     /// This install's device was revoked from another device of the account.
     /// Not an engine `FatalCause`: the daemon reads it from the engine's
     /// device registry state.
@@ -146,6 +149,7 @@ impl From<FatalCause> for WireFatalCause {
             FatalCause::PolicyRefused => WireFatalCause::PolicyRefused,
             FatalCause::NoReachableEntry => WireFatalCause::NoReachableEntry,
             FatalCause::ClockSkew => WireFatalCause::ClockSkew,
+            FatalCause::UpdateRequired => WireFatalCause::UpdateRequired,
             // `FatalCause` is `#[non_exhaustive]`: a cause this daemon does not
             // name yet still crosses as a definitive refusal, never as a
             // retryable failure.
@@ -388,6 +392,16 @@ mod tests {
             serde_json::to_value(WireFatalCause::from(FatalCause::ClockSkew)).expect("cause json");
 
         assert_eq!(cause, "clockSkew");
+    }
+
+    /// The exits' seal floor above this build's seal is healed by an
+    /// update, so it crosses under its own name, never as a policy refusal.
+    #[test]
+    fn a_seal_below_the_exits_floor_crosses_as_update_required() {
+        let cause = serde_json::to_value(WireFatalCause::from(FatalCause::UpdateRequired))
+            .expect("cause json");
+
+        assert_eq!(cause, "updateRequired");
     }
 
     #[test]

@@ -9,7 +9,7 @@ import 'device.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `device_refusal`, `err`, `map_client_error`, `map_sdk_error`, `parse_device_id`, `relay_to_dto`
+// These functions are ignored because they are not marked as `pub`: `device_refusal`, `err`, `first_session_error`, `map_client_error`, `map_sdk_error`, `parse_device_id`, `relay_to_dto`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<WarrenClientFrb>>
 abstract class WarrenClientFrb implements RustOpaqueInterface {
@@ -31,8 +31,13 @@ abstract class WarrenClientFrb implements RustOpaqueInterface {
   /// exit that connects and only rotates to the next candidate when the current
   /// one fails to (re)establish, so one broken exit no longer wedges the session.
   ///
-  /// Connect failures after this returns surface as connection state on the
-  /// session, not as an error here.
+  /// Returns once the first session carries the listeners' clients, at
+  /// most [`warren_sdk::FIRST_SESSION_WITHIN`] after the listeners are
+  /// bound: a request sent then is carried. A refusal that no redial heals
+  /// fails it at once with the engine's cause (`fatal`), and a bound that
+  /// passes fails it with where the datapath stood (`pin_state`); either
+  /// way the datapath is torn down. Failures after this returns surface as
+  /// connection state on the session, not as an error here.
   ///
   /// With no failover list and a `pin_policy`, the exit is pinned through
   /// the signed exit list instead: every reconnect re-reads it, so an exit a

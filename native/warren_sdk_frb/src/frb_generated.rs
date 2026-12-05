@@ -2652,6 +2652,19 @@ impl SseDecode for Option<crate::api::datapath::PinPolicyDto> {
     }
 }
 
+impl SseDecode for Option<crate::api::datapath::PinStateDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::datapath::PinStateDto>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2855,6 +2868,7 @@ impl SseDecode for crate::api::datapath::WarrenFatalCauseDto {
             3 => crate::api::datapath::WarrenFatalCauseDto::Banned,
             4 => crate::api::datapath::WarrenFatalCauseDto::NoReachableEntry,
             5 => crate::api::datapath::WarrenFatalCauseDto::ClockSkew,
+            6 => crate::api::datapath::WarrenFatalCauseDto::UpdateRequired,
             _ => unreachable!("Invalid variant for WarrenFatalCauseDto: {}", inner),
         };
     }
@@ -2869,12 +2883,18 @@ impl SseDecode for crate::api::error::WarrenFfiError {
         let mut var_clockSkew = <Option<crate::api::error::ClockSkewDto>>::sse_decode(deserializer);
         let mut var_device =
             <Option<crate::api::error::DeviceRefusalDto>>::sse_decode(deserializer);
+        let mut var_fatal =
+            <Option<crate::api::datapath::WarrenFatalCauseDto>>::sse_decode(deserializer);
+        let mut var_pinState =
+            <Option<crate::api::datapath::PinStateDto>>::sse_decode(deserializer);
         return crate::api::error::WarrenFfiError {
             kind: var_kind,
             message: var_message,
             ban: var_ban,
             clock_skew: var_clockSkew,
             device: var_device,
+            fatal: var_fatal,
+            pin_state: var_pinState,
         };
     }
 }
@@ -3627,6 +3647,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::datapath::WarrenFatalCauseDto
             Self::Banned => 3.into_dart(),
             Self::NoReachableEntry => 4.into_dart(),
             Self::ClockSkew => 5.into_dart(),
+            Self::UpdateRequired => 6.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -3651,6 +3672,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::error::WarrenFfiError {
             self.ban.into_into_dart().into_dart(),
             self.clock_skew.into_into_dart().into_dart(),
             self.device.into_into_dart().into_dart(),
+            self.fatal.into_into_dart().into_dart(),
+            self.pin_state.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4107,6 +4130,16 @@ impl SseEncode for Option<crate::api::datapath::PinPolicyDto> {
     }
 }
 
+impl SseEncode for Option<crate::api::datapath::PinStateDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::datapath::PinStateDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4306,6 +4339,7 @@ impl SseEncode for crate::api::datapath::WarrenFatalCauseDto {
                 crate::api::datapath::WarrenFatalCauseDto::Banned => 3,
                 crate::api::datapath::WarrenFatalCauseDto::NoReachableEntry => 4,
                 crate::api::datapath::WarrenFatalCauseDto::ClockSkew => 5,
+                crate::api::datapath::WarrenFatalCauseDto::UpdateRequired => 6,
                 _ => {
                     unimplemented!("");
                 }
@@ -4323,6 +4357,8 @@ impl SseEncode for crate::api::error::WarrenFfiError {
         <Option<crate::api::error::BanRefusalDto>>::sse_encode(self.ban, serializer);
         <Option<crate::api::error::ClockSkewDto>>::sse_encode(self.clock_skew, serializer);
         <Option<crate::api::error::DeviceRefusalDto>>::sse_encode(self.device, serializer);
+        <Option<crate::api::datapath::WarrenFatalCauseDto>>::sse_encode(self.fatal, serializer);
+        <Option<crate::api::datapath::PinStateDto>>::sse_encode(self.pin_state, serializer);
     }
 }
 
