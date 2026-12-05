@@ -52,7 +52,8 @@ void main() {
       final refused = mapped as WarrenConnectRefusedError;
       expect(refused.code, 'tunnel/refused');
       expect(refused.cause, WarrenFatalCause.notAuthorized);
-      expect(refused.message, 'the session was refused for good (NotAuthorized)');
+      expect(
+          refused.message, 'the session was refused for good (NotAuthorized)');
     });
 
     test('a withdrawn pinned location as WarrenLocationUnavailableError', () {
