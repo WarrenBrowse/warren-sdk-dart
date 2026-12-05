@@ -44,8 +44,16 @@ use tokio::net::UnixStream;
 use warren_sdk::api::ClientError;
 use warren_sdk::discovery::VerifiedExit;
 use warren_sdk::identity::WarrenIdentity;
-use warren_sdk::{SdkError, TunDatapathHandle, WarrenClient};
+use warren_sdk::{SdkError, TunDatapathHandle, WarrenClient, WarrenClientBuilder};
 use zeroize::Zeroize;
+
+/// How the daemon's client is admitted at an exit: by the wallet's anonymous
+/// session tokens only. With no token to lead with, a session is not set up,
+/// rather than sent as the wallet-signed request that names the account to
+/// the exit it lands on.
+fn daemon_admission(builder: WarrenClientBuilder) -> WarrenClientBuilder {
+    builder.session_admission(warren_sdk::SessionAdmission::TokensOnly)
+}
 
 /// The control-plane HTTP transport warrend's client egresses through.
 ///
@@ -714,7 +722,7 @@ async fn handle(
             mnemonic.zeroize();
             let identity =
                 identity_result.map_err(|_| Event::error("identity", "invalid mnemonic"))?;
-            let mut builder = WarrenClient::builder()
+            let mut builder = daemon_admission(WarrenClient::builder())
                 .identity(identity)
                 .api_base(api_base)
                 .server_pubkey_pin(server_pubkey_pin);
@@ -1373,6 +1381,58 @@ mod tests {
 /// sessions sharing that one table is exactly the replace-connect collision, so
 /// the fake reproduces it faithfully and the tests fail if the ordering fix is
 /// reverted.
+#[cfg(test)]
+mod admission_tests {
+    /// The daemon never names the wallet to an exit: with no token to lead
+    /// with, its client sets up no session rather than sending the
+    /// wallet-signed request.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_daemon_client_with_no_token_sends_no_setup_naming_the_wallet() {
+        let exit_key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        let (addr, keys, seen) = warren_test_support::spawn_token_multihop_exit(exit_key).await;
+        let exit = warren_sdk::discovery::VerifiedExit {
+            exit_id: keys.exit_id,
+            exit_ed25519_pubkey: keys.ed25519_pubkey,
+            exit_x25519_multihop_pubkey: keys.x25519_pubkey,
+            endpoint: addr,
+            endpoint_v6: None,
+            country: "ZZ".to_owned(),
+            asn: 0,
+            city: "Test".to_owned(),
+            weight: 100,
+            dns_disabled: false,
+            cover_domain: None,
+            tcp_fallback: false,
+            edge_cert_sha256: None,
+            exit_mlkem768_pubkey: None,
+        };
+        // An issuer that publishes no epoch: the wallet holds no token.
+        let client = super::daemon_admission(
+            warren_sdk::WarrenClient::builder()
+                .min_suite(warren_sdk::KemSuite::Dhkem)
+                .identity(warren_sdk::identity::WarrenIdentity::from_seed(&[0x7d; 32]))
+                .api_base("https://api.example.test")
+                .allow_any_server_key(),
+        )
+        .build_with_transport(warren_test_support::issuer::FakeEntitlementIssuer::new(
+            &[],
+            3,
+        ))
+        .expect("build");
+
+        let dialed = client.connect_multihop(&exit).await;
+
+        assert!(dialed.is_err(), "no token, no session");
+        assert!(
+            !seen
+                .seen()
+                .iter()
+                .any(|s| matches!(s, warren_test_support::SeenSetup::Wallet { .. })),
+            "the exit saw a setup request naming the wallet"
+        );
+    }
+}
+
 #[cfg(test)]
 mod connect_orchestration_tests {
     use super::*;
