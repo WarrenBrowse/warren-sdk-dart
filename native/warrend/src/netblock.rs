@@ -55,6 +55,11 @@ pub const LOCKDOWN_NFT_TABLE: &str = "warrend_lockdown";
 /// block needs no pf.conf edit.
 pub const LOCKDOWN_PF_ANCHOR: &str = "com.apple/251.warrend_lockdown";
 
+/// The TUN device warrend opens on Linux. Named here, not left to the engine's
+/// default, because the connecting guard names it: the guard lets the
+/// datapath's own verification query into the tunnel by this device.
+pub const LINUX_TUN_NAME: &str = "warrensdk0";
+
 /// The uid warrend itself runs as: root, because the TUN datapath needs
 /// privilege. Used only by the macOS pf connecting guard, which still permits
 /// warrend by owner-uid (the Mullvad `user root` pattern the app's talpid
@@ -132,6 +137,12 @@ pub fn lockdown_pf_rules() -> &'static str {
 /// Same warrend-owned table + atomic replace as the strict block, so a dial swaps
 /// between the two with no open instant.
 ///
+/// One more pass, into the tunnel only: the SDK's verification query (UDP to
+/// the in-tunnel resolver, leaving by warrend's TUN device), which proves the
+/// fresh datapath forwards before the session's kill switch is armed. It is
+/// unmarked (a marked socket would be routed out of the tunnel), and what
+/// leaves by the TUN is sealed toward the exit, never sent in clear.
+///
 /// DNS caveat: the control-plane resolves names via `getaddrinfo`, whose sockets
 /// are libc-internal and cannot be marked, so under this strict mark-only guard
 /// the lockdown/reconnect path needs a companion (a marked resolver, or a narrow
@@ -148,10 +159,13 @@ pub fn connecting_guard_nft_ruleset() -> String {
          \t\toifname \"lo\" accept\n\
          \t\tudp dport {{67, 68}} accept\n\
          \t\tmeta mark {mark:#x} accept\n\
+         \t\toifname \"{tun}\" ip daddr {gateway} udp dport 53 accept\n\
          \t}}\n\
          }}\n",
         t = LOCKDOWN_NFT_TABLE,
-        mark = WARREN_TUNNEL_FWMARK
+        mark = WARREN_TUNNEL_FWMARK,
+        tun = LINUX_TUN_NAME,
+        gateway = warrenguard_config::TUNNEL_GATEWAY_IP
     )
 }
 
@@ -630,6 +644,8 @@ pub struct RevertReport {
     pub lockdown_block: Cleared,
     /// DNS reconcile actions taken.
     pub dns_actions: Vec<String>,
+    /// Policy-routing rules removed (Linux), one line each.
+    pub routing: Vec<String>,
 }
 
 /// Tears down every Warren network block this host can carry and reconciles
@@ -640,11 +656,117 @@ pub struct RevertReport {
 /// The first teardown step that fails for a real reason (not "already
 /// absent"); nothing is rolled back, rerunning is safe.
 pub fn revert_network(backend: Backend, runner: &dyn CmdRunner) -> Result<RevertReport> {
+    let engine_block = backend.clear_engine_block(runner)?;
+    let lockdown_block = backend.clear_lockdown(runner)?;
+    let routing = match backend {
+        Backend::Nft(_) => clear_policy_routing(runner)?,
+        Backend::Pf(_) => Vec::new(),
+    };
     Ok(RevertReport {
-        engine_block: backend.clear_engine_block(runner)?,
-        lockdown_block: backend.clear_lockdown(runner)?,
+        engine_block,
+        lockdown_block,
         dns_actions: reconcile_dns(runner)?,
+        routing,
     })
+}
+
+/// The routing table the engine's Linux split-default looks up (its
+/// `ROUTE_TABLE`, private there; pinned by a test against the engine's
+/// install commands).
+const WARREN_ROUTE_TABLE: &str = "100";
+
+/// Removes the Linux policy routing a session installs and a stop that held
+/// the block leaves behind: the carrier's fwmark escape rule and the tunnel
+/// lookup rule, in both families, and the split halves in the tunnel table.
+///
+/// A held stop forgets the datapath handle on purpose (its kill switch must
+/// outlive the process), so the route split's own teardown never runs. Only
+/// rules that are recognisably Warren's are deleted: the escape by the
+/// engine's exact rule (Warren's mark, `lookup main`), the lookup by its
+/// action (`lookup 100`, the engine's table); another tool's rules sharing a
+/// priority are left alone. A family the host does not run is skipped.
+///
+/// # Errors
+/// When `ip` cannot be spawned, or a delete fails for a reason other than the
+/// rule or route being gone already.
+pub fn clear_policy_routing(runner: &dyn CmdRunner) -> Result<Vec<String>> {
+    use warrenguard_route_split::default_route_split::{
+        build_tunnel_socket_fwmark_rule, build_tunnel_socket_fwmark_rule_v6,
+    };
+
+    let escape = format!("fwmark {WARREN_TUNNEL_FWMARK:#x} lookup main");
+    let lookup = format!("lookup {WARREN_ROUTE_TABLE}");
+    let mut removed = Vec::new();
+    for v6 in [false, true] {
+        let family: &[&str] = if v6 { &["-6"] } else { &[] };
+        let show = runner
+            .run("ip", &[family, &["rule", "show"]].concat(), None)
+            .context("spawn ip rule show")?;
+        if !show.success {
+            continue;
+        }
+        let mut deletes: Vec<Vec<String>> = Vec::new();
+        let mut tunnel_lookup = false;
+        for line in show.stdout.lines() {
+            let Some((pref, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            if rest.ends_with(&escape) {
+                deletes.push(if v6 {
+                    build_tunnel_socket_fwmark_rule_v6("del")
+                } else {
+                    build_tunnel_socket_fwmark_rule("del")
+                });
+            } else if rest.ends_with(&lookup) {
+                tunnel_lookup = true;
+                let mut delete: Vec<String> = family.iter().map(|s| (*s).to_owned()).collect();
+                delete.extend(
+                    [
+                        "rule",
+                        "del",
+                        "pref",
+                        pref.trim(),
+                        "lookup",
+                        WARREN_ROUTE_TABLE,
+                    ]
+                    .map(str::to_owned),
+                );
+                deletes.push(delete);
+            }
+        }
+        let rules = deletes.len();
+        if tunnel_lookup {
+            let halves: [&str; 2] = if v6 {
+                ["::/1", "8000::/1"]
+            } else {
+                ["0.0.0.0/1", "128.0.0.0/1"]
+            };
+            for half in halves {
+                let mut delete: Vec<String> = family.iter().map(|s| (*s).to_owned()).collect();
+                delete
+                    .extend(["route", "del", half, "table", WARREN_ROUTE_TABLE].map(str::to_owned));
+                deletes.push(delete);
+            }
+        }
+        for (index, delete) in deletes.iter().enumerate() {
+            let args: Vec<&str> = delete.iter().map(String::as_str).collect();
+            let out = runner.run("ip", &args, None).context("spawn ip del")?;
+            let gone = out.stderr.contains("No such")
+                || out.stderr.contains("not found")
+                || out.stderr.contains("does not exist");
+            anyhow::ensure!(
+                out.success || gone,
+                "ip {} failed: {}",
+                delete.join(" "),
+                out.stderr.trim()
+            );
+            if index < rules && out.success {
+                removed.push(format!("removed policy rule: ip {}", delete.join(" ")));
+            }
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -1080,6 +1202,92 @@ mod tests {
         );
     }
 
+    /// What a stop that held the block leaves in the rule databases (seen on a
+    /// bench client after a lockdown stop, 2026-12-06): the carrier's fwmark
+    /// escape at pref 50 and the tunnel lookup at pref 51, in each family.
+    const HELD_RULES_V4: &str = "0:\tfrom all lookup local\n\
+         50:\tfrom all fwmark 0x77617272 lookup main\n\
+         51:\tfrom all lookup 100\n\
+         32766:\tfrom all lookup main\n\
+         32767:\tfrom all lookup default\n";
+    const HELD_RULES_V6: &str = "0:\tfrom all lookup local\n\
+         50:\tfrom all fwmark 0x77617272 lookup main\n\
+         51:\tfrom all lookup 100\n\
+         32766:\tfrom all lookup main\n";
+
+    fn ip_calls(runner: &RecordingRunner) -> Vec<String> {
+        runner
+            .calls()
+            .iter()
+            .filter(|(p, _, _)| p == "ip")
+            .map(|(_, args, _)| args.join(" "))
+            .collect()
+    }
+
+    #[test]
+    fn revert_removes_the_policy_routing_a_held_stop_leaves_on_linux() {
+        let runner = RecordingRunner::default()
+            .with_reply("ip", "-6 rule show", ok_with(HELD_RULES_V6))
+            .with_reply("ip", "rule show", ok_with(HELD_RULES_V4));
+        let report = revert_network(Backend::Nft(NftBackend), &runner).expect("revert");
+        let calls = ip_calls(&runner);
+        for wanted in [
+            "rule del fwmark 0x77617272 lookup main pref 50",
+            "rule del pref 51 lookup 100",
+            "route del 0.0.0.0/1 table 100",
+            "route del 128.0.0.0/1 table 100",
+            "-6 rule del fwmark 0x77617272 lookup main pref 50",
+            "-6 rule del pref 51 lookup 100",
+            "-6 route del ::/1 table 100",
+            "-6 route del 8000::/1 table 100",
+        ] {
+            assert!(
+                calls.iter().any(|c| c == wanted),
+                "revert must run `ip {wanted}`, ran {calls:?}"
+            );
+        }
+        assert_eq!(report.routing.len(), 4, "one line per rule removed");
+    }
+
+    #[test]
+    fn revert_leaves_foreign_policy_routing_alone() {
+        // Another tool's rules: a mark that is not Warren's, a table that is
+        // not Warren's. Nothing of theirs is deleted, and a clean host's
+        // revert touches no route.
+        let foreign = "0:\tfrom all lookup local\n\
+             50:\tfrom all fwmark 0x1234 lookup main\n\
+             51:\tfrom all lookup 200\n\
+             32766:\tfrom all lookup main\n";
+        let runner = RecordingRunner::default().with_reply("ip", "rule show", ok_with(foreign));
+        let report = revert_network(Backend::Nft(NftBackend), &runner).expect("revert");
+        let deletes: Vec<_> = ip_calls(&runner)
+            .into_iter()
+            .filter(|c| c.contains(" del "))
+            .collect();
+        assert!(deletes.is_empty(), "nothing foreign goes: {deletes:?}");
+        assert!(report.routing.is_empty());
+    }
+
+    #[test]
+    fn the_routing_table_and_escape_rule_are_the_engines() {
+        use warrenguard_route_split::default_route_split::{
+            build_install_commands, build_tunnel_socket_fwmark_rule,
+        };
+        let install = build_install_commands("warrensdk0", &[]);
+        assert!(
+            install.iter().any(|c| c
+                .windows(2)
+                .any(|w| w[0] == "lookup" && w[1] == WARREN_ROUTE_TABLE)),
+            "the engine's split looks up table {WARREN_ROUTE_TABLE}: {install:?}"
+        );
+        assert!(
+            install
+                .iter()
+                .any(|c| *c == build_tunnel_socket_fwmark_rule("add")),
+            "the engine installs the fwmark escape revert deletes"
+        );
+    }
+
     #[test]
     fn revert_clears_engine_and_lockdown_anchors_on_the_pf_backend() {
         let runner = RecordingRunner::default();
@@ -1139,15 +1347,44 @@ mod tests {
              root-wide skuid allowance would let ANY root process leak out of the \
              block (the residual this change closes):\n{s}"
         );
+        let tun = format!("oifname \"{LINUX_TUN_NAME}\"");
         assert!(
-            !s.contains("daddr") && !s.contains("meta l4proto udp accept"),
-            "the guard is identity-based: no destination exception (that is the \
-             Port-Fail hole the full lift used to open):\n{s}"
+            s.lines()
+                .filter(|rule| rule.contains("daddr"))
+                .all(|rule| rule.contains(tun.as_str())),
+            "the guard is identity-based: no destination exception toward the \
+             uplink (that is the Port-Fail hole the full lift used to open):\n{s}"
+        );
+        assert!(
+            !s.contains("meta l4proto udp accept"),
+            "no blanket UDP pass:\n{s}"
         );
         assert!(
             s.contains("table inet warrend_lockdown"),
             "the guard shares warrend's own table so it swaps atomically with the \
              strict block, never the engine table:\n{s}"
+        );
+    }
+
+    /// The SDK proves a fresh TUN datapath forwards (an in-tunnel DNS query
+    /// to the exit's resolver) before it arms its kill switch. Under the guard
+    /// that query was dropped (unmarked, leaving by the TUN), so every guarded
+    /// connect failed after 12 s (bench capture of 2026-12-06). The guard lets
+    /// that query into the tunnel, and only that: the TUN device, the
+    /// gateway, DNS.
+    #[test]
+    fn connecting_guard_nft_lets_the_tunnel_verification_into_the_tunnel_only() {
+        let s = connecting_guard_nft_ruleset();
+        let gateway = warrenguard_config::TUNNEL_GATEWAY_IP;
+        let rule = format!("oifname \"{LINUX_TUN_NAME}\" ip daddr {gateway} udp dport 53 accept");
+        assert!(
+            s.contains(rule.as_str()),
+            "the verification query must reach the in-tunnel resolver:\n{s}"
+        );
+        assert_eq!(
+            s.matches("accept").count(),
+            4,
+            "loopback, DHCP, the mark and the verification, nothing more:\n{s}"
         );
     }
 

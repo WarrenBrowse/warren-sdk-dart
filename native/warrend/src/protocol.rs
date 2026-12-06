@@ -51,6 +51,17 @@ pub enum Request {
         exit_pubkey_hex: String,
         #[serde(default = "default_true", rename = "dnsOverTunnel")]
         dns_over_tunnel: bool,
+        /// More exits, in priority order after `exitPubkeyHex`: the session
+        /// stays on the first that connects and moves to the next only when
+        /// that one does not come back (an exit that restarts keeps it).
+        #[serde(default, rename = "failoverExitPubkeysHex")]
+        failover_exit_pubkeys_hex: Vec<String>,
+        /// With no failover exit: the exit is pinned through the signed exit
+        /// list, and while the list withdraws it the session waits for it
+        /// (`strict`) or runs through another exit (`prefer`). Absent: the
+        /// exit is redialed whatever the list says.
+        #[serde(default, rename = "pinPolicy")]
+        pin_policy: Option<WirePinPolicy>,
     },
     /// Tear the current session down.
     Disconnect,
@@ -58,6 +69,46 @@ pub enum Request {
 
 const fn default_true() -> bool {
     true
+}
+
+/// What a pinned session does while the signed exit list withdraws its exit,
+/// the engine's `PinPolicy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirePinPolicy {
+    Strict,
+    Prefer,
+}
+
+/// Where a supervised session stands against its pin, the engine's
+/// `PinState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirePinState {
+    OnPin,
+    Connecting,
+    PinnedLocationUnavailable,
+    OutsidePin,
+}
+
+/// Why a supervised session is reconnecting: the engine's epoch-end cause,
+/// or a dial the host escape refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireEpochCause {
+    /// The session died: closed by its exit, or silent past its idle timeout.
+    SessionClosed,
+    /// The in-tunnel liveness probe found the exit forwarding nothing.
+    EgressDead,
+    /// The network path moved and the session could not follow it.
+    PathMoved,
+    /// The exit announced a maintenance drain.
+    Drained,
+    /// A reconnect the daemon asked for.
+    HostRequested,
+    /// The candidates left leave by another endpoint than the one the host
+    /// escape is keyed on (macOS): none can be dialed until it comes back.
+    EndpointRefused,
 }
 
 /// Renders only the variant and its switches: a configure request carries the
@@ -89,11 +140,24 @@ impl fmt::Debug for Request {
 }
 
 /// An event from the daemon to the app.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    /// A connection-state transition.
-    State { state: ConnState },
+    /// A connection-state transition. The optional fields come from a
+    /// supervised session and are absent otherwise.
+    State {
+        state: ConnState,
+        /// Why the session is reconnecting.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<WireEpochCause>,
+        /// Where the session stands against its pin.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pin: Option<WirePinState>,
+        /// Which requested exit carries the session: 0 for `exitPubkeyHex`,
+        /// then the failover exits in order.
+        #[serde(rename = "exitIndex", skip_serializing_if = "Option::is_none")]
+        exit_index: Option<usize>,
+    },
     /// A redacted failure. The typed fields are present only when the engine
     /// typed the failure, so a client that predates them still reads the
     /// category and the message.
@@ -111,7 +175,7 @@ pub enum Event {
 }
 
 /// A clock refusal, as the Dart `WarrenClockSkewError` reads it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClockSkew {
     /// The server's clock minus this device's, in seconds (positive when the
     /// device is behind); `null` when the refusal carried no usable `Date`.
@@ -161,11 +225,12 @@ impl From<FatalCause> for WireFatalCause {
 /// The connection state, serialized with the same names the Dart enum uses.
 ///
 /// This is the full wire vocabulary shared with the Dart side, mirroring the
-/// engine's `ConnectionState` lineage plus `Disconnected`. The current
-/// (non-supervised) daemon only emits a subset (`Connected` / `Draining` /
-/// `Disconnected`, plus errors); the others exist for protocol parity and a
-/// future supervised daemon.
-#[derive(Debug, Clone, Copy, Serialize)]
+/// engine's `ConnectionState` lineage plus `Disconnected`. The supervised
+/// daemon emits `Connected`, `Reconnecting` (a session ended and is being
+/// redialed), `Draining` (a teardown in progress, or an exit's drain
+/// migration), `Failed` (the supervisor stopped with no typed cause) and
+/// `Disconnected`; `Connecting` exists for protocol parity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[allow(dead_code)]
 pub enum ConnState {
@@ -184,7 +249,12 @@ pub enum ConnState {
 impl Event {
     /// Builds a state event.
     pub fn state(state: ConnState) -> Self {
-        Event::State { state }
+        Event::State {
+            state,
+            cause: None,
+            pin: None,
+            exit_index: None,
+        }
     }
 
     /// Builds a redacted error event.
@@ -229,6 +299,7 @@ mod tests {
             Request::Connect {
                 exit_pubkey_hex,
                 dns_over_tunnel,
+                ..
             } => {
                 assert_eq!(exit_pubkey_hex, "ab12");
                 assert!(!dns_over_tunnel);
@@ -365,7 +436,7 @@ mod tests {
         let state = serde_json::to_string(&Event::state(ConnState::Connected)).unwrap();
         assert_eq!(state, r#"{"type":"state","state":"connected"}"#);
 
-        // The teardown-in-progress state (and, under a future supervised
+        // The teardown-in-progress state (and, under the supervised
         // daemon, the exit-drain migration): its spelling is shared with the
         // Dart enum and the TS WarrendState mirror.
         let draining = serde_json::to_string(&Event::state(ConnState::Draining)).unwrap();
@@ -375,6 +446,68 @@ mod tests {
         assert_eq!(
             error,
             r#"{"type":"error","kind":"tunnel","message":"down"}"#
+        );
+    }
+
+    /// A connect may name failover exits and a pin policy, with the
+    /// semantics of the in-process bridge's `connect_proxy`; an older client
+    /// that names neither keeps the single-exit session.
+    #[test]
+    fn connect_carries_failover_exits_and_a_pin_policy() {
+        let plain: Request =
+            serde_json::from_str(r#"{"type":"connect","exitPubkeyHex":"ab"}"#).expect("connect");
+        assert!(matches!(
+            plain,
+            Request::Connect { ref failover_exit_pubkeys_hex, pin_policy: None, .. }
+                if failover_exit_pubkeys_hex.is_empty()
+        ));
+        let pinned: Request = serde_json::from_str(
+            r#"{"type":"connect","exitPubkeyHex":"ab","pinPolicy":"prefer",
+                "failoverExitPubkeysHex":["cd","ef"]}"#,
+        )
+        .expect("connect");
+        match pinned {
+            Request::Connect {
+                failover_exit_pubkeys_hex,
+                pin_policy,
+                ..
+            } => {
+                assert_eq!(failover_exit_pubkeys_hex, ["cd", "ef"]);
+                assert_eq!(pin_policy, Some(WirePinPolicy::Prefer));
+            }
+            _ => panic!("expected connect"),
+        }
+    }
+
+    /// A supervised session tells the app why it reconnects, where it
+    /// stands against its pin and which requested exit carries it, in
+    /// optional fields an older client ignores (the Dart `StateEvent` reads
+    /// `state` only). No key, address or serial: a position in the list.
+    #[test]
+    fn a_supervised_state_event_adds_only_optional_fields() {
+        let event = Event::State {
+            state: ConnState::Reconnecting,
+            cause: Some(WireEpochCause::SessionClosed),
+            pin: Some(WirePinState::PinnedLocationUnavailable),
+            exit_index: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&event).unwrap(),
+            r#"{"type":"state","state":"reconnecting","cause":"sessionClosed","pin":"pinnedLocationUnavailable"}"#
+        );
+        let back = Event::State {
+            state: ConnState::Connected,
+            cause: None,
+            pin: Some(WirePinState::OnPin),
+            exit_index: Some(1),
+        };
+        assert_eq!(
+            serde_json::to_string(&back).unwrap(),
+            r#"{"type":"state","state":"connected","pin":"onPin","exitIndex":1}"#
+        );
+        assert_eq!(
+            serde_json::to_value(WireEpochCause::EndpointRefused).unwrap(),
+            "endpointRefused"
         );
     }
 

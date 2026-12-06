@@ -31,6 +31,7 @@ mod device;
 mod netblock;
 mod posture;
 mod protocol;
+mod supervision;
 
 use std::ffi::OsString;
 use std::os::fd::AsRawFd;
@@ -44,7 +45,7 @@ use tokio::net::UnixStream;
 use warren_sdk::api::ClientError;
 use warren_sdk::discovery::VerifiedExit;
 use warren_sdk::identity::WarrenIdentity;
-use warren_sdk::{SdkError, TunDatapathHandle, WarrenClient, WarrenClientBuilder};
+use warren_sdk::{Circuit, SdkError, SupervisedTunHandle, WarrenClient, WarrenClientBuilder};
 use zeroize::Zeroize;
 
 /// How the daemon's client is admitted at an exit: by the wallet's anonymous
@@ -85,7 +86,7 @@ fn build_cp_transport() -> Result<CpTransport, warren_sdk::api::TransportError> 
 use cmd::{CmdRunner, SystemRunner};
 use control_socket::ControlSocket;
 use posture::{stop_action, StopAction, StopTrigger};
-use protocol::{ClockSkew, ConnState, Event, Request, WireFatalCause};
+use protocol::{ClockSkew, ConnState, Event, Request, WireFatalCause, WirePinPolicy};
 
 /// The control socket when no path is given, where the SDK's
 /// `defaultDaemonSocketPath` connects. Its directory is created root-owned, so
@@ -116,7 +117,16 @@ lockdown mode is configured on.
 /// the stop paths below then decide per the shared posture matrix whether to
 /// revert its routing, DNS and kill-switch (restore) or leave its rules
 /// installed past the process (hold the block).
-type SharedTunnel = Arc<Mutex<Option<TunDatapathHandle>>>;
+type SharedTunnel = Arc<Mutex<Option<Supervised>>>;
+
+/// The session warrend holds: the engine's supervised TUN datapath, which
+/// redials an exit that restarts and moves to another exit the connect
+/// allows, with the requested exits' ids so the app is told which one
+/// carries it (by position, never by key).
+struct Supervised {
+    handle: SupervisedTunHandle,
+    exits: Vec<[u8; 16]>,
+}
 
 /// How long a stop waits for the session's end before it gives the network
 /// back (or holds the block) anyway: the engine's own one-second close budget
@@ -126,7 +136,7 @@ const SESSION_END_BUDGET: std::time::Duration = std::time::Duration::from_millis
 
 /// The end of a session's datapath, as the stop paths drive it. Abstracted so
 /// the stop orchestration is unit-testable with a fake: a real
-/// [`TunDatapathHandle`] needs a privileged device.
+/// [`SupervisedTunHandle`] needs a privileged device.
 #[allow(async_fn_in_trait)]
 trait SessionEnd {
     /// Ends the session at its exit, then reverts the datapath's routing, DNS
@@ -137,12 +147,12 @@ trait SessionEnd {
     async fn end_keeping_rules(&mut self);
 }
 
-impl SessionEnd for TunDatapathHandle {
+impl SessionEnd for Supervised {
     async fn end_and_revert(self) {
-        self.close().await;
+        self.handle.close().await;
     }
     async fn end_keeping_rules(&mut self) {
-        self.end_session().await;
+        self.handle.end_session().await;
     }
 }
 
@@ -256,6 +266,9 @@ fn run_revert() -> Result<()> {
         for action in &report.dns_actions {
             println!("dns: {action}");
         }
+    }
+    for action in &report.routing {
+        println!("routing: {action}");
     }
     println!("network restored");
     Ok(())
@@ -481,10 +494,30 @@ async fn shutdown_signal() {
 /// connection close can both act on it.
 #[derive(Default)]
 struct Session {
-    client: Option<CpClient>,
+    /// Shared with a pinned session, which reads the signed exit list
+    /// through it for its whole life.
+    client: Option<Arc<CpClient>>,
     /// Declared after `client`, so the client that may still write the file
     /// is dropped before the file's directory goes.
     device: Option<device::DeviceFile>,
+    /// Tells the app what the session's supervisor does; replaced by each
+    /// connect, stopped by a disconnect.
+    relay: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Session {
+    /// Stops telling the app about the session that is about to end.
+    fn stop_relay(&mut self) {
+        if let Some(relay) = self.relay.take() {
+            relay.abort();
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop_relay();
+    }
 }
 
 /// How the serve loop learns that the configured client's device was revoked
@@ -539,6 +572,8 @@ async fn serve_connection(
             }
         }
     };
+    // What the session's supervisor tells the app, between requests.
+    let (events_tx, mut events) = tokio::sync::mpsc::channel::<Event>(16);
     let serve_loop = async {
         let mut session = Session::default();
         let mut tick = tokio::time::interval(revocation.every);
@@ -567,16 +602,25 @@ async fn serve_connection(
                     // announce it so the client can hold a "draining,
                     // killswitch still up" state instead of reading the
                     // eventual Disconnected as already true.
+                    if matches!(request, Request::Connect { .. } | Request::Disconnect) {
+                        // The session the request replaces or ends says
+                        // nothing more, queued or not.
+                        session.stop_relay();
+                        while events.try_recv().is_ok() {}
+                    }
                     if matches!(request, Request::Disconnect) {
                         send(&mut writer, &Event::state(ConnState::Draining)).await?;
                     }
-                    match handle(&mut session, tunnel, runner, lockdown, request).await {
+                    match handle(&mut session, tunnel, runner, lockdown, &events_tx, request).await {
                         Ok(Some(event)) | Err(event) => send(&mut writer, &event).await?,
                         Ok(None) => {}
                     }
                 }
+                Some(event) = events.recv() => {
+                    send(&mut writer, &event).await?;
+                }
                 _ = tick.tick(), if !revocation_told => {
-                    if session.client.as_ref().is_some_and(revocation.revoked) {
+                    if session.client.as_deref().is_some_and(revocation.revoked) {
                         revocation_told = true;
                         send(&mut writer, &revoked_event()).await?;
                     }
@@ -609,7 +653,7 @@ where
 /// The firewall side of a connect, as the orchestration needs it. Abstracted so
 /// the fail-closed ordering (guard up before any teardown; the prior session
 /// torn down before the new one installs its rules) is unit-testable with a fake:
-/// a real [`TunDatapathHandle`] needs a privileged device, and the collision the
+/// a real [`SupervisedTunHandle`] needs a privileged device, and the collision the
 /// orchestration prevents lives in that handle's RAII drop.
 #[allow(async_fn_in_trait)]
 trait ConnectFirewall {
@@ -762,6 +806,7 @@ async fn handle(
     tunnel: &SharedTunnel,
     runner: &Arc<dyn CmdRunner>,
     lockdown: &Arc<AtomicBool>,
+    events: &tokio::sync::mpsc::Sender<Event>,
     request: Request,
 ) -> Result<Option<Event>, Event> {
     match request {
@@ -836,7 +881,7 @@ async fn handle(
             let client = builder
                 .build_with_transport(transport)
                 .map_err(|e| Event::error("api", e.to_string()))?;
-            session.client = Some(client);
+            session.client = Some(Arc::new(client));
             session.device = device_file;
             lockdown.store(lockdown_requested, Ordering::SeqCst);
             Ok(None)
@@ -844,6 +889,8 @@ async fn handle(
         Request::Connect {
             exit_pubkey_hex,
             dns_over_tunnel,
+            failover_exit_pubkeys_hex,
+            pin_policy,
         } => {
             // A full TUN captures all traffic (including DNS) by construction, so
             // the flag is accepted for protocol parity but does not change the
@@ -851,21 +898,42 @@ async fn handle(
             let _ = dns_over_tunnel;
             let client = session
                 .client
-                .as_ref()
+                .clone()
                 .ok_or_else(|| Event::error("tunnel", "configure must precede connect"))?;
             // The dial no longer LIFTS the firewall (that opened the whole host on
             // every lockdown connect). A connecting guard protects the window and,
             // on a reconnect, the prior session is torn down before the new one
             // installs its rules so the shared engine kill-switch table is not
-            // flushed out from under the successor. Datapath scope note: the engine
-            // idle-cover IS armed on this TUN path; the in-tunnel egress liveness
-            // probe is not (it lives in the in-process proxy glue).
+            // flushed out from under the successor. The session is the engine's
+            // supervised one: its own liveness (the in-tunnel egress probe, the
+            // session's idle timeout) ends a dead session and it redials.
+            let target = ConnectTarget {
+                primary: exit_pubkey_hex,
+                failover: failover_exit_pubkeys_hex,
+                pin: pin_policy,
+            };
             let fw = RealFirewall { runner };
             connect_orchestrated(tunnel, &fw, lockdown.load(Ordering::SeqCst), || {
-                connect_session(client, &exit_pubkey_hex)
+                connect_session(client, target)
             })
-            .await
-            .map(|()| Some(Event::state(ConnState::Connected)))
+            .await?;
+            // From here on the supervisor speaks: the connect answers with
+            // its first reading, and every change after it follows.
+            let guard = tunnel.lock().expect("tunnel mutex");
+            let Some(held) = guard.as_ref() else {
+                return Ok(Some(Event::state(ConnState::Connected)));
+            };
+            let mut watches = supervision::Watches::of(&held.handle);
+            let exits = held.exits.clone();
+            drop(guard);
+            let first = supervision::event_for(&watches.snapshot(&exits));
+            session.relay = Some(tokio::spawn(supervision::relay(
+                watches,
+                exits,
+                first.clone(),
+                events.clone(),
+            )));
+            Ok(Some(first))
         }
         Request::Disconnect => {
             disconnect_session(tunnel, runner, lockdown.load(Ordering::SeqCst)).await?;
@@ -924,32 +992,76 @@ async fn disconnect_session<H: SessionEnd>(
     Ok(())
 }
 
-/// Resolves the exit and brings the TUN datapath up.
+/// The exits a connect allows, as the app named them.
+struct ConnectTarget {
+    primary: String,
+    failover: Vec<String>,
+    pin: Option<WirePinPolicy>,
+}
+
+/// Resolves the exits and brings the engine's supervised TUN datapath up, in
+/// the connect's mode: one exit redialed whatever happens (an older client's
+/// connect), a failover list, or one exit pinned through the signed exit list
+/// (the semantics of the in-process bridge's `connect_proxy`).
 async fn connect_session(
-    client: &CpClient,
-    exit_pubkey_hex: &str,
-) -> Result<TunDatapathHandle, Event> {
-    let exit = find_exit(client, exit_pubkey_hex).await?;
-    // An empty name lets macOS pick the TUN interface; on Linux the engine
-    // names it.
-    client
-        .start_tun_multihop(&exit, "")
+    client: Arc<CpClient>,
+    target: ConnectTarget,
+) -> Result<Supervised, Event> {
+    let directory = client
+        .fetch_multihop_directory()
         .await
+        .map_err(map_sdk_error)?;
+    let primary = find_exit(&directory, &target.primary)?;
+    // An empty name lets macOS pick the TUN interface; on Linux warrend names
+    // it, because its connecting guard names it too.
+    let tun_name = if cfg!(target_os = "linux") {
+        netblock::LINUX_TUN_NAME
+    } else {
+        ""
+    };
+    let mut exits = vec![primary.exit_id];
+    let started = match (target.failover.is_empty(), target.pin) {
+        (true, Some(policy)) => {
+            let pin = warren_sdk::ExitPin::ExitId(primary.exit_id);
+            let policy = match policy {
+                WirePinPolicy::Strict => warren_sdk::PinPolicy::Strict,
+                WirePinPolicy::Prefer => warren_sdk::PinPolicy::Prefer,
+            };
+            client
+                .start_tun_supervised_pinned(pin, policy, tun_name)
+                .await
+        }
+        (true, None) => {
+            client
+                .start_tun_supervised(&Circuit::SingleHop(primary), tun_name)
+                .await
+        }
+        (false, _) => {
+            let mut circuits = vec![Circuit::SingleHop(primary)];
+            for hex in &target.failover {
+                let exit = find_exit(&directory, hex)?;
+                exits.push(exit.exit_id);
+                circuits.push(Circuit::SingleHop(exit));
+            }
+            client
+                .start_tun_supervised_failover(&circuits, tun_name)
+                .await
+        }
+    };
+    started
+        .map(|handle| Supervised { handle, exits })
         .map_err(map_sdk_error)
 }
 
-async fn find_exit(client: &CpClient, exit_pubkey_hex: &str) -> Result<VerifiedExit, Event> {
+fn find_exit(directory: &[VerifiedExit], exit_pubkey_hex: &str) -> Result<VerifiedExit, Event> {
     let target: [u8; 32] = hex::decode(exit_pubkey_hex)
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| Event::error("discovery", "invalid exit id"))?;
-    let exits = client
-        .fetch_multihop_directory()
-        .await
-        .map_err(map_sdk_error)?;
-    exits
-        .into_iter()
+    directory
+        .iter()
         .find(|candidate| candidate.exit_ed25519_pubkey == target)
+        .cloned()
         .ok_or_else(|| Event::error("discovery", "exit not in multihop directory"))
 }
 
@@ -981,6 +1093,8 @@ fn map_sdk_error(error: SdkError) -> Event {
         // verdict: neither a redial nor another exit helps.
         SdkError::Api(ClientError::DeviceRevoked { .. }) => Some(WireFatalCause::DeviceRevoked),
         SdkError::Api(ClientError::DeviceLimitReached) => Some(WireFatalCause::DeviceLimit),
+        // The supervisor stopped the first session on the engine's verdict.
+        SdkError::FirstSession(_) => error.retryability().fatal_cause().map(WireFatalCause::from),
         _ => None,
     };
     Event::Error {
@@ -1179,6 +1293,7 @@ mod tests {
             &Arc::new(Mutex::new(None)),
             &(Arc::new(RecordingRunner::default()) as Arc<dyn CmdRunner>),
             &Arc::new(AtomicBool::new(false)),
+            &tokio::sync::mpsc::channel(1).0,
             request,
         )
         .await;
@@ -1199,6 +1314,7 @@ mod tests {
             &Arc::new(Mutex::new(None)),
             &(Arc::new(RecordingRunner::default()) as Arc<dyn CmdRunner>),
             &Arc::new(AtomicBool::new(false)),
+            &tokio::sync::mpsc::channel(1).0,
             request,
         )
         .await;
@@ -1224,6 +1340,7 @@ mod tests {
             &Arc::new(Mutex::new(None)),
             &(Arc::new(RecordingRunner::default()) as Arc<dyn CmdRunner>),
             &Arc::new(AtomicBool::new(false)),
+            &tokio::sync::mpsc::channel(1).0,
             request,
         )
         .await;
@@ -1455,7 +1572,7 @@ mod tests {
 }
 
 /// Behavioral tests for the connect firewall orchestration. A real
-/// [`TunDatapathHandle`] needs a privileged device, so a fake session models the
+/// [`SupervisedTunHandle`] needs a privileged device, so a fake session models the
 /// one thing that matters for these invariants: the engine's SINGLE kill-switch
 /// table, which a session's bring-up installs and its RAII drop flushes. Two
 /// sessions sharing that one table is exactly the replace-connect collision, so

@@ -89,6 +89,14 @@ The first vertical slice, mirroring how the Rust engine started with identity.
       the session at its exit before the teardown (engine `TunDatapathHandle`
       `close` / `end_session`), so a reconnect is not refused as the device
       limit by the serials of sessions left open.
+- [x] warrend runs the engine's supervised TUN datapath (`warren-sdk`
+      `start_tun_supervised*`, `SupervisedTunHandle`): a session whose exit
+      restarts is redialed, one whose exit is gone moves to a failover exit or
+      waits on its pin, the kill switch holds in between, and the app is told
+      each change (`reconnecting` with its cause, `connected`, a typed fatal
+      `error`). Linux validated against real exits on the third bench; the
+      macOS runtime is not validated yet, and macOS does not fail over to an
+      exit at another endpoint (`IPC.md`, Supervision).
 - [x] macOS system-VPN TUN control path live-validated against a real exit:
       `test/daemon_tun_rooted_live_test.dart` opens `utun`, applies `ifconfig` +
       `route` split-default + `pfctl` killswitch, reaches `Connected`, and fully

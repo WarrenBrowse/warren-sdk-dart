@@ -47,15 +47,52 @@ App to daemon (requests):
 | `type` | Fields | Meaning |
 |---|---|---|
 | `configure` | `mnemonic`, `apiBase`, `serverPubkeyPin`, `multihopRootPin?`, `daita?`, `daitaMachine?`, `requestIpv6?`, `lockdown?`, `appVersion?`, `deviceId?`, `deviceName?` | Bind identity + account API and the client build options. The daemon derives and zeroizes the key; it never logs the mnemonic. With all three device fields it registers the app's own device (warren-core doc 115), so the install is one device of its account; any other combination of them is refused. |
-| `connect` | `exitPubkeyHex`, `dnsOverTunnel` | Bring up a system-VPN session to the exit (Ed25519 id from `listExits`). |
+| `connect` | `exitPubkeyHex`, `dnsOverTunnel`, `failoverExitPubkeysHex?`, `pinPolicy?` | Bring up a supervised system-VPN session (see "Supervision" below). With neither optional field, the session stays on `exitPubkeyHex` (the exit's id from `listExits`) and redials it whenever it ends. `failoverExitPubkeysHex`: more exits in priority order; the session stays on the first that connects, keeps redialing it while it restarts, and moves to the next when it does not come back. `pinPolicy` (`strict` or `prefer`, with no failover exit): the exit is pinned through the signed exit list; while the list withdraws it the session waits for it (`strict`) or runs through another exit until it is back (`prefer`). Answered by `connected` once the first session forwards and the kill switch holds, or by an `error`. |
 | `disconnect` | none | End the session at its exit, then tear the datapath down (restore the network, or under lockdown hold warrend's own block). Answered by `draining`, then `disconnected`. |
 
 Daemon to app (events):
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `state` | `state` (`connecting`/`connected`/`reconnecting`/`draining`/`failed`/`disconnected`) | Connection-state transition. |
+| `state` | `state` (`connecting`/`connected`/`reconnecting`/`draining`/`failed`/`disconnected`), `cause?`, `pin?`, `exitIndex?` | Connection-state transition. The optional fields come from a supervised session: `cause` says why it is reconnecting (`sessionClosed`, `egressDead`, `pathMoved`, `drained`, `hostRequested`, `endpointRefused`), `pin` where it stands against its pin (`onPin`, `connecting`, `pinnedLocationUnavailable`, `outsidePin`), `exitIndex` which requested exit carries it (0 for `exitPubkeyHex`, then the failover exits in order). A client that does not know them ignores them. |
 | `error` | `kind` (`identity`/`api`/`discovery`/`tunnel`/`privilege`), `message` (redacted), `clockSkew?`, `fatalCause?` | A failure; never carries key, address or IP. A `fatalCause` (`notAuthorized`, `deviceLimit`, `banned`, `policyRefused`, `noReachableEntry`, `clockSkew`, `updateRequired`, `deviceRevoked`) is definitive: the client reads it as a terminal failed state. `deviceRevoked` is also sent once, mid-session, when the configured device is revoked from another device of the account; the app then disconnects, forgets the device and asks for the recovery phrase. |
+
+## Supervision
+
+The session is the engine's supervised TUN datapath (`SupervisedTunHandle` of
+`warren-sdk`), the same supervisor the in-process proxy runs:
+
+- A session that ends (its exit restarted, its idle timeout, the in-tunnel
+  egress probe finding the exit forwarding nothing, a network change it could
+  not follow) is redialed at the engine's backoff, with no user action. The
+  daemon sends `reconnecting` with its `cause`, then `connected` when a new
+  session forwards. A fleet rollout restarts every exit: the fleet's exits
+  answer again 0.2 to 1.8 s after a restart.
+- An exit that restarts hands the client a new inner address: the TUN device
+  takes it before the new session is published, and the routes, the DNS push
+  and the kill switch stay installed throughout. A connection the user's
+  applications held on the old address does not survive; new ones work from
+  `connected`.
+- Between two sessions the kill switch holds: what the host sends into the
+  TUN device is dropped, and only the daemon's own marked sockets (the
+  redial, the control plane) leave.
+- A refusal no redial heals (no subscription, the device cap, a ban, a clock
+  two exits refused, a seal the exits refuse) stops the supervisor: the daemon
+  sends an `error` with its `fatalCause` at once, which the client reads as a
+  terminal failure. The kill switch keeps holding until the user disconnects
+  (which restores the network, or under lockdown holds the block); a later
+  `connect` starts a new session.
+- A pinned session whose exit the signed list withdraws reads `reconnecting`
+  with `pin: pinnedLocationUnavailable` (strict), or `connected` with
+  `pin: outsidePin` (prefer) while another exit carries it.
+- macOS (open, runtime not validated): the carrier's escape is keyed on the
+  first session's endpoint (a host route and a pf pass), so a redial to the
+  same endpoint heals a restart, and a candidate at another endpoint is
+  refused at its dial: the daemon then sends `reconnecting` with
+  `cause: endpointRefused`, and the session waits for that endpoint. In the
+  SDK, a two-hop circuit is dialed at its entry relay, so a failover between
+  exits behind one entry keeps the endpoint and is dialable by construction;
+  this IPC names single-hop exits only.
 
 ## Daemon responsibilities (the privileged, gated half)
 
