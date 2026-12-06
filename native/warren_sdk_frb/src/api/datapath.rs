@@ -111,13 +111,17 @@ pub enum WarrenFatalCauseDto {
     /// account nor the fleet is at fault: the user changes network, or unpins
     /// an entry country the network cannot reach.
     NoReachableEntry,
-    /// Two different exits refused this device's time for the session
-    /// setup: the device clock is wrong. The user sets the date and time to
+    /// Two different exits, or the token issuer, refused this device's time:
+    /// the device clock is wrong. The user sets the date and time to
     /// automatic; renewing does not help.
     ClockSkew,
     /// The exits refuse the seal suite this build offers (their seal floor
     /// is above it): only an update of the app reaches them.
     UpdateRequired,
+    /// This install's device was disconnected from another device of the
+    /// account: only signing in again as a new device brings it back. Set on
+    /// a connect refused for it; the engine's own verdicts never carry it.
+    DeviceRevoked,
 }
 
 pub(crate) fn fatal_to_dto(cause: FatalCause) -> WarrenFatalCauseDto {
@@ -336,6 +340,11 @@ pub struct WarrenSessionFrb {
     // Behind a Mutex<Option<>> because `shutdown` consumes the handle by value
     // while the bridge only ever hands us a shared reference.
     handle: Mutex<Option<SupervisedProxyHandle>>,
+    /// The runtime the session lives on, entered by [`Self::disconnect`]: the
+    /// bridge runs a synchronous call on a worker thread outside it, where the
+    /// SDK's stop could only abort the datapath and leave the session open at
+    /// the exit. `None` when no runtime was current at creation.
+    runtime: Option<tokio::runtime::Handle>,
 }
 
 impl WarrenSessionFrb {
@@ -374,6 +383,7 @@ impl WarrenSessionFrb {
             egress_rx,
             probe_task: Mutex::new(probe_task),
             handle: Mutex::new(Some(handle)),
+            runtime: tokio::runtime::Handle::try_current().ok(),
         }
     }
 
@@ -544,13 +554,18 @@ impl WarrenSessionFrb {
         }
     }
 
-    /// Tears the connection down and releases its datapath resources.
-    /// Idempotent: a second call is a no-op.
+    /// Ends the session at its exit, then releases its datapath resources,
+    /// before it returns (bounded by the SDK's one-second close budget). An
+    /// exit that is not told keeps the session, and the token serial it
+    /// holds, for its idle timeout: five such ends within it and the next
+    /// connect is refused as the device limit. Idempotent: a second call is
+    /// a no-op.
     pub fn disconnect(&self) {
         if let Some(task) = self.probe_task.lock().expect("probe mutex poisoned").take() {
             task.abort();
         }
         if let Some(handle) = self.handle.lock().expect("session mutex poisoned").take() {
+            let _entered = self.runtime.as_ref().map(tokio::runtime::Handle::enter);
             handle.shutdown();
         }
     }

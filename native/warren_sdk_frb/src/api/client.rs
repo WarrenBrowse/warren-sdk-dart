@@ -19,7 +19,9 @@ use warren_sdk::{
 };
 use zeroize::Zeroize;
 
-use crate::api::datapath::{ban_reason_dto, fatal_to_dto, pin_state_dto, WarrenSessionFrb};
+use crate::api::datapath::{
+    ban_reason_dto, fatal_to_dto, pin_state_dto, WarrenFatalCauseDto, WarrenSessionFrb,
+};
 use crate::api::device::{device_list_to_dto, device_platform_for, DeviceListDto};
 use crate::api::error::{
     BanRefusalDto, ClockSkewDto, DeviceRefusalDto, WarrenErrorKind, WarrenFfiError,
@@ -388,7 +390,7 @@ impl WarrenClientFrb {
         handle
             .first_session(warren_sdk::FIRST_SESSION_WITHIN)
             .await
-            .map_err(first_session_error)?;
+            .map_err(|error| connect_refusal(error, self.inner.device_revoked()))?;
         Ok(WarrenSessionFrb::new(handle))
     }
 
@@ -538,6 +540,21 @@ fn bridge_admission(builder: WarrenClientBuilder) -> WarrenClientBuilder {
     builder.session_admission(warren_sdk::SessionAdmission::TokensOnly)
 }
 
+/// How a connect refused for the account's standing crosses the bridge: the
+/// engine's cause, except a revoked device, which the engine reports as not
+/// authorized and the client's device flag tells apart, so the app names it
+/// rather than asking the user to renew a subscription that is active.
+fn connect_refusal(error: FirstSessionError, device_revoked: bool) -> WarrenFfiError {
+    let crossed = first_session_error(error);
+    match crossed.fatal {
+        Some(WarrenFatalCauseDto::NotAuthorized) if device_revoked => WarrenFfiError {
+            fatal: Some(WarrenFatalCauseDto::DeviceRevoked),
+            ..crossed
+        },
+        _ => crossed,
+    }
+}
+
 /// How a connect whose first session did not come up crosses the bridge: a
 /// refusal with the engine's cause, a bound that passed with where the
 /// datapath stood.
@@ -580,7 +597,8 @@ mod tests {
     use warren_sdk::SdkError;
 
     use super::{
-        first_session_error, map_client_error, map_sdk_error, WarrenClientFrb, DEVICE_FILE,
+        first_session_error, map_client_error, map_sdk_error, WarrenClientFrb, WarrenSessionFrb,
+        DEVICE_FILE,
     };
     use crate::api::datapath::{BanReasonDto, PinStateDto, WarrenFatalCauseDto};
     use crate::api::error::{DeviceRefusalDto, WarrenErrorKind, WarrenFfiError};
@@ -692,6 +710,185 @@ mod tests {
         assert!(matches!(error.kind, WarrenErrorKind::Tunnel));
         assert_eq!(error.fatal, None);
         assert_eq!(error.pin_state, None);
+    }
+
+    /// A bridge client of the wallet `seed` registered as a device at `path`,
+    /// on the fake issuer and the bridge's own admission.
+    fn device_client(
+        seed: u8,
+        issuer: warren_test_support::issuer::FakeEntitlementIssuer,
+        path: &std::path::Path,
+    ) -> warren_sdk::WarrenClient<warren_test_support::issuer::FakeEntitlementIssuer> {
+        super::bridge_admission(
+            warren_sdk::WarrenClient::builder()
+                .min_suite(warren_sdk::KemSuite::Dhkem)
+                .identity(warren_sdk::identity::WarrenIdentity::from_seed(&[seed; 32]))
+                .api_base("https://api.example.test")
+                .allow_any_server_key()
+                .device(path, warren_sdk::api::DevicePlatform::Linux, "1.0.0"),
+        )
+        .build_with_transport(issuer)
+        .expect("build")
+    }
+
+    /// An issuer minting tokens for the current epoch and the next.
+    fn minting() -> warren_test_support::issuer::FakeEntitlementIssuer {
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after 1970")
+            .as_secs()
+            / warren_test_support::issuer::EPOCH_SECS;
+        warren_test_support::issuer::FakeEntitlementIssuer::new(&[epoch, epoch + 1], 3)
+    }
+
+    /// A token exit of its own for the test keyed `seed`.
+    async fn token_exit(seed: u8) -> (warren_sdk::Circuit, warren_test_support::TokenExit) {
+        let exit_key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+        let (addr, keys, seen) = warren_test_support::spawn_token_multihop_exit(exit_key).await;
+        let exit = warren_sdk::discovery::VerifiedExit {
+            exit_id: keys.exit_id,
+            exit_ed25519_pubkey: keys.ed25519_pubkey,
+            exit_x25519_multihop_pubkey: keys.x25519_pubkey,
+            endpoint: addr,
+            endpoint_v6: None,
+            country: "ZZ".to_owned(),
+            asn: 0,
+            city: "Test".to_owned(),
+            weight: 100,
+            dns_disabled: false,
+            cover_domain: None,
+            tcp_fallback: false,
+            edge_cert_sha256: None,
+            exit_mlkem768_pubkey: None,
+        };
+        (warren_sdk::Circuit::SingleHop(exit), seen)
+    }
+
+    fn loopback_proxy() -> warren_sdk::net::ProxyConfig {
+        warren_sdk::net::ProxyConfig {
+            socks5: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        }
+    }
+
+    /// Dart calls `disconnect` on a bridge worker thread, outside the runtime
+    /// the session lives on, and an app may quit right after: the session
+    /// must be ended at the exit by then. Left open, the exit keeps it and its
+    /// token serial for its idle timeout, and five such ends within it read
+    /// as the device limit (2026-12-05).
+    #[test]
+    fn a_disconnect_on_a_bridge_thread_ends_the_session_at_the_exit_before_the_app_goes() {
+        let exit_runtime = tokio::runtime::Runtime::new().expect("exit runtime");
+        let (circuit, seen) = exit_runtime.block_on(token_exit(0x31));
+        let dir = std::env::temp_dir().join(format!("frb-disconnect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let client_runtime = tokio::runtime::Runtime::new().expect("client runtime");
+        let session = client_runtime.block_on(async {
+            let client = device_client(0x31, minting(), &dir.join("device"));
+            let handle = client
+                .start_proxy_supervised(&circuit, &loopback_proxy())
+                .await
+                .expect("the listeners bind");
+            handle
+                .first_session(std::time::Duration::from_secs(10))
+                .await
+                .expect("a session comes up");
+            WarrenSessionFrb::new(handle)
+        });
+        assert_eq!(seen.open(), 1, "one session open at the exit");
+
+        let started = std::time::Instant::now();
+        std::thread::spawn(move || session.disconnect())
+            .join()
+            .expect("the bridge thread");
+        let ended_in = started.elapsed();
+        drop(client_runtime);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while seen.open() > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            seen.open(),
+            0,
+            "the session must end with the disconnect, not at the exit's idle timeout"
+        );
+        assert!(
+            ended_in < std::time::Duration::from_secs(1),
+            "the disconnect held the caller for {ended_in:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// How the fake API answers for the account, as warren-api does.
+    #[derive(Clone, Copy, Debug)]
+    enum Standing {
+        DeviceCap,
+        Revoked,
+        ClockSkew,
+        Banned,
+        Expired,
+    }
+
+    /// A connect refused for each standing of the account crosses the bridge
+    /// at once with its own cause, before any setup reaches the exit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_refusal_of_the_accounts_standing_crosses_under_its_own_name() {
+        let cases = [
+            (Standing::DeviceCap, WarrenFatalCauseDto::DeviceLimit),
+            (Standing::Revoked, WarrenFatalCauseDto::DeviceRevoked),
+            (Standing::ClockSkew, WarrenFatalCauseDto::ClockSkew),
+            (Standing::Banned, WarrenFatalCauseDto::Banned),
+            (Standing::Expired, WarrenFatalCauseDto::NotAuthorized),
+        ];
+        for (index, (standing, cause)) in cases.into_iter().enumerate() {
+            let seed = 0x40 + u8::try_from(index).unwrap();
+            let (circuit, seen) = token_exit(seed).await;
+            let dir = std::env::temp_dir()
+                .join(format!("frb-standing-{standing:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("device");
+            let issuer = minting();
+            match standing {
+                Standing::DeviceCap => issuer.reach_device_limit(),
+                Standing::Revoked => {
+                    issuer.revoke_device(warren_sdk::kept_device_identity(&path).device_id);
+                }
+                Standing::ClockSkew => {
+                    issuer.answer_issues_with(401, r#"{"error":"clock_skew","offset_secs":900}"#);
+                }
+                Standing::Banned => issuer.ban(),
+                Standing::Expired => issuer.unsubscribe(),
+            }
+            let client = device_client(seed, issuer, &path);
+            let started = std::time::Instant::now();
+            let handle = client
+                .start_proxy_supervised(&circuit, &loopback_proxy())
+                .await
+                .expect("the listeners bind");
+
+            let refused = handle
+                .first_session(std::time::Duration::from_secs(30))
+                .await
+                .map_err(|error| super::connect_refusal(error, client.device_revoked()))
+                .err()
+                .unwrap_or_else(|| panic!("{standing:?}: a session came up"));
+
+            assert_eq!(refused.fatal, Some(cause), "{standing:?}");
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(1),
+                "{standing:?}: refused after {:?}",
+                started.elapsed()
+            );
+            assert!(
+                seen.seen().is_empty(),
+                "{standing:?}: no setup reached the exit"
+            );
+            handle.shutdown();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// Unwraps a bridge result; the bridge error has no `Debug` on purpose.

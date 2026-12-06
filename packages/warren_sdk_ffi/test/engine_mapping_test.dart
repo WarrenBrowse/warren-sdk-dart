@@ -58,6 +58,29 @@ void main() {
       );
     });
 
+    test('each refusal of the account standing keeps its own cause', () {
+      // The device cap, a revoked device, a refused clock and a ban each
+      // reach the app under their own name, never as a missing subscription.
+      const crossed = {
+        WarrenFatalCauseDto.deviceLimit: WarrenFatalCause.deviceLimit,
+        WarrenFatalCauseDto.deviceRevoked: WarrenFatalCause.deviceRevoked,
+        WarrenFatalCauseDto.clockSkew: WarrenFatalCause.clockSkew,
+        WarrenFatalCauseDto.banned: WarrenFatalCause.banned,
+      };
+      for (final MapEntry(key: fatal, value: cause) in crossed.entries) {
+        final mapped = mapEngineError(
+          WarrenFfiError(
+            kind: WarrenErrorKind.tunnel,
+            message: 'the session was refused for good',
+            fatal: fatal,
+          ),
+        );
+
+        expect(mapped, isA<WarrenConnectRefusedError>(), reason: '$fatal');
+        expect((mapped as WarrenConnectRefusedError).cause, cause);
+      }
+    });
+
     test('a withdrawn pinned location as WarrenLocationUnavailableError', () {
       final mapped = mapEngineError(
         const WarrenFfiError(
@@ -455,6 +478,12 @@ void main() {
       expect(
         mapFatalCause(WarrenFatalCauseDto.updateRequired),
         WarrenFatalCause.updateRequired,
+      );
+      // A connect refused for a device revoked from another device of the
+      // account is told apart from a missing subscription.
+      expect(
+        mapFatalCause(WarrenFatalCauseDto.deviceRevoked),
+        WarrenFatalCause.deviceRevoked,
       );
       // Every engine kind reaches its own public kind: no two collapse.
       final mapped = WarrenFatalCauseDto.values.map(mapFatalCause).toList();

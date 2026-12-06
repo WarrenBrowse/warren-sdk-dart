@@ -3621,8 +3621,12 @@ class WarrenSessionFrbImpl extends RustOpaque implements WarrenSessionFrb {
         .instance.api.rust_arc_decrement_strong_count_WarrenSessionFrbPtr,
   );
 
-  /// Tears the connection down and releases its datapath resources.
-  /// Idempotent: a second call is a no-op.
+  /// Ends the session at its exit, then releases its datapath resources,
+  /// before it returns (bounded by the SDK's one-second close budget). An
+  /// exit that is not told keeps the session, and the token serial it
+  /// holds, for its idle timeout: five such ends within it and the next
+  /// connect is refused as the device limit. Idempotent: a second call is
+  /// a no-op.
   Future<void> disconnect() =>
       WarrenRustBridge.instance.api.crateApiDatapathWarrenSessionFrbDisconnect(
         that: this,

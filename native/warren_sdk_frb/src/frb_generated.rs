@@ -2869,6 +2869,7 @@ impl SseDecode for crate::api::datapath::WarrenFatalCauseDto {
             4 => crate::api::datapath::WarrenFatalCauseDto::NoReachableEntry,
             5 => crate::api::datapath::WarrenFatalCauseDto::ClockSkew,
             6 => crate::api::datapath::WarrenFatalCauseDto::UpdateRequired,
+            7 => crate::api::datapath::WarrenFatalCauseDto::DeviceRevoked,
             _ => unreachable!("Invalid variant for WarrenFatalCauseDto: {}", inner),
         };
     }
@@ -3648,6 +3649,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::datapath::WarrenFatalCauseDto
             Self::NoReachableEntry => 4.into_dart(),
             Self::ClockSkew => 5.into_dart(),
             Self::UpdateRequired => 6.into_dart(),
+            Self::DeviceRevoked => 7.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4340,6 +4342,7 @@ impl SseEncode for crate::api::datapath::WarrenFatalCauseDto {
                 crate::api::datapath::WarrenFatalCauseDto::NoReachableEntry => 4,
                 crate::api::datapath::WarrenFatalCauseDto::ClockSkew => 5,
                 crate::api::datapath::WarrenFatalCauseDto::UpdateRequired => 6,
+                crate::api::datapath::WarrenFatalCauseDto::DeviceRevoked => 7,
                 _ => {
                     unimplemented!("");
                 }

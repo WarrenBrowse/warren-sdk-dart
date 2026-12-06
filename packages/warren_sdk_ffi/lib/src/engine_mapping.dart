@@ -111,6 +111,7 @@ WarrenFatalCause? mapFatalCause(WarrenFatalCauseDto? cause) => switch (cause) {
       WarrenFatalCauseDto.noReachableEntry => WarrenFatalCause.noReachableEntry,
       WarrenFatalCauseDto.clockSkew => WarrenFatalCause.clockSkew,
       WarrenFatalCauseDto.updateRequired => WarrenFatalCause.updateRequired,
+      WarrenFatalCauseDto.deviceRevoked => WarrenFatalCause.deviceRevoked,
     };
 
 /// Maps an engine exit DTO to the public [ExitInfo].

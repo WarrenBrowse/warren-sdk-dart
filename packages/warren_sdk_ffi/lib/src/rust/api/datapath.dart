@@ -35,8 +35,12 @@ abstract class WarrenForwardedPortFrb implements RustOpaqueInterface {
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<WarrenSessionFrb>>
 abstract class WarrenSessionFrb implements RustOpaqueInterface {
-  /// Tears the connection down and releases its datapath resources.
-  /// Idempotent: a second call is a no-op.
+  /// Ends the session at its exit, then releases its datapath resources,
+  /// before it returns (bounded by the SDK's one-second close budget). An
+  /// exit that is not told keeps the session, and the token serial it
+  /// holds, for its idle timeout: five such ends within it and the next
+  /// connect is refused as the device limit. Idempotent: a second call is
+  /// a no-op.
   Future<void> disconnect();
 
   /// Whether the in-tunnel egress liveness probe currently reports
@@ -361,13 +365,18 @@ enum WarrenFatalCauseDto {
   /// an entry country the network cannot reach.
   noReachableEntry,
 
-  /// Two different exits refused this device's time for the session
-  /// setup: the device clock is wrong. The user sets the date and time to
+  /// Two different exits, or the token issuer, refused this device's time:
+  /// the device clock is wrong. The user sets the date and time to
   /// automatic; renewing does not help.
   clockSkew,
 
   /// The exits refuse the seal suite this build offers (their seal floor
   /// is above it): only an update of the app reaches them.
   updateRequired,
+
+  /// This install's device was disconnected from another device of the
+  /// account: only signing in again as a new device brings it back. Set on
+  /// a connect refused for it; the engine's own verdicts never carry it.
+  deviceRevoked,
   ;
 }
