@@ -6,7 +6,8 @@ import 'package:warren_sdk_platform_interface/warren_sdk_platform_interface.dart
 ///
 /// All work happens in the Rust engine; these are thin, typed entry points.
 abstract final class WarrenIdentity {
-  /// Generates a fresh 12-word BIP39 mnemonic.
+  /// Generates a fresh BIP39 mnemonic, drawn by the engine at its length
+  /// (24 words). A 12-word phrase from an older install still reads.
   ///
   /// The returned mnemonic is secret. Store it through the platform secure store
   /// and drop your reference as soon as it is persisted.

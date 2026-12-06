@@ -85,7 +85,9 @@ void main() {
     test('fresh mnemonic derives a wb address that decodes and re-encodes',
         () async {
       final mnemonic = await WarrenIdentity.generateMnemonic();
-      expect(mnemonic.split(' ').length, 12);
+      // The engine draws a new wallet's phrase at its own length (24 words
+      // since warren-sdk d8efddb); every reader still opens a 12-word one.
+      expect(mnemonic.split(' ').length, 24);
 
       final address = await WarrenIdentity.addressFromMnemonic(mnemonic);
       expect(address, startsWith('wb'));

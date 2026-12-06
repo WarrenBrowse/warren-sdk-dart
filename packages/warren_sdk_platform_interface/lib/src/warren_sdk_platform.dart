@@ -153,7 +153,8 @@ abstract class WarrenSdkPlatform extends PlatformInterface {
 
   // --- Stateless identity helpers (no client needed) ---
 
-  /// Generates a fresh 12-word BIP39 mnemonic.
+  /// Generates a fresh BIP39 mnemonic, drawn by the engine at its length
+  /// (24 words). A 12-word phrase from an older install still reads.
   Future<String> generateMnemonic();
 
   /// Derives the SS58 `wb...` address from a mnemonic.

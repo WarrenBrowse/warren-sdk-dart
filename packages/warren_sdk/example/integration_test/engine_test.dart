@@ -11,7 +11,7 @@ import 'package:warren_sdk_riverpod/warren_sdk_riverpod.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('bundled engine generates a valid 12-word mnemonic', (
+  testWidgets('bundled engine generates a valid 24-word mnemonic', (
     tester,
   ) async {
     // Same registration the app does at startup; the control plane runs in the
@@ -30,7 +30,7 @@ void main() {
 
     expect(error, isNull, reason: 'engine threw: $error');
     expect(mnemonic, isNotNull);
-    expect(mnemonic!.trim().split(RegExp(r'\s+')).length, 12);
+    expect(mnemonic!.trim().split(RegExp(r'\s+')).length, 24);
 
     // A second helper proves a full round-trip through the engine.
     String? address;
