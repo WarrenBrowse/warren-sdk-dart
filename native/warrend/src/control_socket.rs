@@ -58,7 +58,7 @@ impl ControlSocket {
             socket_dir_is_trusted(
                 file_type(&meta) == libc::S_IFDIR,
                 meta.st_uid,
-                u32::from(meta.st_mode),
+                mode_bits(&meta),
                 euid
             ),
             "refusing the socket directory {}: it must be a directory owned by root or by this \
@@ -257,6 +257,14 @@ fn fstat(fd: &OwnedFd) -> io::Result<libc::stat> {
 
 fn file_type(meta: &libc::stat) -> libc::mode_t {
     meta.st_mode & libc::S_IFMT
+}
+
+/// The mode bits of `meta` as a `u32` on every Unix: `mode_t` is a `u32` on
+/// Linux and a `u16` on macOS, so the conversion is needed on one platform
+/// and useless on the other.
+#[allow(clippy::useless_conversion)]
+fn mode_bits(meta: &libc::stat) -> u32 {
+    u32::from(meta.st_mode)
 }
 
 /// The process umask while the guard lives, restored on drop. The umask is

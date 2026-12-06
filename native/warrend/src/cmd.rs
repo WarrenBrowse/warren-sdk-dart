@@ -102,6 +102,8 @@ pub(crate) mod testing {
     }
 
     impl RecordingRunner {
+        /// Only the macOS DNS reset tests run an unprivileged daemon.
+        #[cfg(target_os = "macos")]
         pub fn unprivileged(mut self) -> Self {
             self.unprivileged = true;
             self

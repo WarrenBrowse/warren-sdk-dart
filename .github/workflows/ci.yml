@@ -92,6 +92,8 @@ jobs:
           submodules: recursive
           token: ${{ secrets.VECTORS_TOKEN }}
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: subosito/flutter-action@v2
         with:
           # Pinned to the fvm-pinned version (.fvmrc) for reproducible CI.
@@ -123,6 +125,11 @@ jobs:
         # test harness is built.
         run: cargo test --release --locked --lib
         working-directory: native/warren_sdk_frb
+      - name: bridge clippy
+        # What the tests cannot see (a dead branch, a needless conversion)
+        # stops the run here instead of piling up unseen.
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+        working-directory: native/warren_sdk_frb
       - name: replay golden vectors through the Dart facade
         run: flutter test
         working-directory: packages/warren_sdk
@@ -141,6 +148,8 @@ jobs:
         with:
           token: ${{ secrets.VECTORS_TOKEN }}
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       # warrend pins the same warren-sdk rev as native/warren_sdk_frb and
       # patches the same siblings, so the frb-derived sibling revs apply.
       - uses: ./.github/actions/setup-engine-build
@@ -151,6 +160,9 @@ jobs:
           workspaces: native/warrend
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
+        working-directory: native/warrend
+      - name: warrend clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: native/warrend
 
   codegen-drift:
