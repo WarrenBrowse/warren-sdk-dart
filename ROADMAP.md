@@ -85,7 +85,10 @@ The first vertical slice, mirroring how the Rust engine started with identity.
 - [x] Rust daemon binary (`native/warrend`) embedding `warren-sdk` +
       `warren-tun`, serving the IPC protocol over a Unix socket; one session per
       connection, with graceful SIGINT/SIGTERM teardown so a stop always restores
-      the host network. Socket restricted to the invoking user.
+      the host network. Socket restricted to the invoking user. Every stop ends
+      the session at its exit before the teardown (engine `TunDatapathHandle`
+      `close` / `end_session`), so a reconnect is not refused as the device
+      limit by the serials of sessions left open.
 - [x] macOS system-VPN TUN control path live-validated against a real exit:
       `test/daemon_tun_rooted_live_test.dart` opens `utun`, applies `ifconfig` +
       `route` split-default + `pfctl` killswitch, reaches `Connected`, and fully

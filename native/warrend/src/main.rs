@@ -112,10 +112,73 @@ escape. A clean stop (disconnect, SIGINT/SIGTERM) restores the network unless
 lockdown mode is configured on.
 ";
 
-/// The single active tunnel. Dropping it reverts routing, DNS and the
-/// kill-switch; the stop paths below decide per the shared posture matrix
-/// whether to drop it (restore) or leak it (hold the block).
+/// The single active tunnel. Every stop ends its session at the exit first;
+/// the stop paths below then decide per the shared posture matrix whether to
+/// revert its routing, DNS and kill-switch (restore) or leave its rules
+/// installed past the process (hold the block).
 type SharedTunnel = Arc<Mutex<Option<TunDatapathHandle>>>;
+
+/// How long a stop waits for the session's end before it gives the network
+/// back (or holds the block) anyway: the engine's own one-second close budget
+/// plus room for its tasks to stop. An exit that is dead or silent never
+/// holds the host's network longer than this.
+const SESSION_END_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The end of a session's datapath, as the stop paths drive it. Abstracted so
+/// the stop orchestration is unit-testable with a fake: a real
+/// [`TunDatapathHandle`] needs a privileged device.
+#[allow(async_fn_in_trait)]
+trait SessionEnd {
+    /// Ends the session at its exit, then reverts the datapath's routing, DNS
+    /// and kill switch, the kill switch last.
+    async fn end_and_revert(self);
+    /// Ends the session at its exit and leaves the datapath's routing, DNS
+    /// and kill switch installed.
+    async fn end_keeping_rules(&mut self);
+}
+
+impl SessionEnd for TunDatapathHandle {
+    async fn end_and_revert(self) {
+        self.close().await;
+    }
+    async fn end_keeping_rules(&mut self) {
+        self.end_session().await;
+    }
+}
+
+/// Ends the session held in `slot`, if any, and returns whether there was
+/// one. Its datapath's rules are then reverted, or kept installed past the
+/// process when `keep_rules` (the block a lockdown or a vanished owner holds).
+/// Bounded by [`SESSION_END_BUDGET`]: past it, a close is abandoned, which
+/// drops the handle and reverts at once, and a kept block is kept as is.
+async fn end_held_session<H: SessionEnd>(slot: &Mutex<Option<H>>, keep_rules: bool) -> bool {
+    let held = slot.lock().expect("tunnel mutex").take();
+    let Some(mut handle) = held else {
+        return false;
+    };
+    if keep_rules {
+        let _ = tokio::time::timeout(SESSION_END_BUDGET, handle.end_keeping_rules()).await;
+        // The kernel-side rules outlive the process; skipping the RAII
+        // teardown is exactly what keeps them.
+        std::mem::forget(handle);
+    } else {
+        let _ = tokio::time::timeout(SESSION_END_BUDGET, handle.end_and_revert()).await;
+    }
+    true
+}
+
+/// A stop that is not a disconnect (a shutdown signal, the owner connection
+/// gone): ends the held session as the shared posture matrix says for
+/// `trigger`, and returns that posture and whether a session was held.
+async fn stop_session<H: SessionEnd>(
+    slot: &Mutex<Option<H>>,
+    trigger: StopTrigger,
+    lockdown: bool,
+) -> (StopAction, bool) {
+    let action = stop_action(trigger, lockdown);
+    let held = end_held_session(slot, action == StopAction::HoldBlock).await;
+    (action, held)
+}
 
 /// The only directories the daemon, and every tool the engine spawns on its
 /// behalf, resolve programs from. The daemon runs as root and sudo passes the
@@ -247,11 +310,17 @@ async fn run_daemon(socket_path: String) -> Result<()> {
         let runner = Arc::clone(&runner);
         tokio::spawn(async move {
             shutdown_signal().await;
-            let held = tunnel.lock().expect("tunnel mutex").take();
-            match stop_action(StopTrigger::DaemonShutdown, lockdown.load(Ordering::SeqCst)) {
+            // The session is ended at its exit either way; under lockdown its
+            // kernel-side rules are then kept, so they outlive the process.
+            let (action, _) = stop_session(
+                &tunnel,
+                StopTrigger::DaemonShutdown,
+                lockdown.load(Ordering::SeqCst),
+            )
+            .await;
+            match action {
                 StopAction::RestoreNetwork => {
-                    eprintln!("warrend: shutting down, restoring network");
-                    drop(held);
+                    eprintln!("warrend: shutting down, network restored");
                     // Sweep anything a predecessor left behind too; a no-op
                     // right after a clean revert.
                     if let Err(error) =
@@ -262,11 +331,6 @@ async fn run_daemon(socket_path: String) -> Result<()> {
                 }
                 StopAction::HoldBlock => {
                     eprintln!("warrend: shutting down under lockdown, the block stays installed");
-                    if let Some(handle) = held {
-                        // The kernel-side rules outlive the process; skipping
-                        // the RAII teardown is exactly what keeps them.
-                        std::mem::forget(handle);
-                    }
                 }
             }
             socket.remove();
@@ -313,23 +377,19 @@ async fn run_daemon(socket_path: String) -> Result<()> {
             // The owner connection is gone. A clean disconnect already emptied
             // the slot; a live handle here means the owner vanished
             // mid-session, which must never open the network (shared matrix:
-            // OwnerConnectionLost is Blocking regardless of lockdown), so the
-            // teardown is skipped and the kernel rules keep holding.
-            let held = tunnel.lock().expect("tunnel mutex").take();
-            if let Some(handle) = held {
-                match stop_action(
-                    StopTrigger::OwnerConnectionLost,
-                    lockdown.load(Ordering::SeqCst),
-                ) {
-                    StopAction::HoldBlock => {
-                        eprintln!(
-                            "warrend: owner vanished mid-session; failing CLOSED (rules stay; \
-                             reconnect, or `warrend revert` to restore the network)"
-                        );
-                        std::mem::forget(handle);
-                    }
-                    StopAction::RestoreNetwork => drop(handle),
-                }
+            // OwnerConnectionLost is Blocking regardless of lockdown): the
+            // session is ended at its exit and the kernel rules keep holding.
+            let (action, held) = stop_session(
+                &tunnel,
+                StopTrigger::OwnerConnectionLost,
+                lockdown.load(Ordering::SeqCst),
+            )
+            .await;
+            if held && action == StopAction::HoldBlock {
+                eprintln!(
+                    "warrend: owner vanished mid-session; failing CLOSED (rules stay; \
+                     reconnect, or `warrend revert` to restore the network)"
+                );
             }
             socket.remove();
             std::process::exit(0);
@@ -621,6 +681,7 @@ async fn connect_orchestrated<H, Fut>(
     bring_up: impl FnOnce() -> Fut,
 ) -> Result<(), Event>
 where
+    H: SessionEnd,
     Fut: std::future::Future<Output = Result<H, Event>>,
 {
     let reconnect = slot.lock().expect("tunnel mutex").is_some();
@@ -646,12 +707,13 @@ where
             .map_err(|e| Event::error("tunnel", e.to_string()))?;
     }
     if reconnect {
-        // Drop the prior session BEFORE the new one installs its rules: both share
+        // End the prior session BEFORE the new one installs its rules: both share
         // the engine's single kill-switch table, so the old RAII teardown would
         // otherwise flush the successor's protection (a leak on every reconnect).
-        // The guard installed above bridges the gap.
-        let prior = slot.lock().expect("tunnel mutex").take();
-        drop(prior);
+        // The guard installed above bridges the gap. The prior session is ended
+        // at its exit first, so it holds no token serial there while the new
+        // one is admitted.
+        end_held_session(slot, false).await;
     } else if engine_held {
         // The guard now protects, so the dead predecessor's engine block (which
         // would drop warrend's own root dial) can go.
@@ -806,43 +868,60 @@ async fn handle(
             .map(|()| Some(Event::state(ConnState::Connected)))
         }
         Request::Disconnect => {
-            let lockdown_on = lockdown.load(Ordering::SeqCst);
-            match stop_action(StopTrigger::UserDisconnect, lockdown_on) {
-                StopAction::HoldBlock => {
-                    // Install the standalone lockdown block BEFORE the engine
-                    // teardown: its artifact is warrend's own (distinct table /
-                    // anchor), so the engine's RAII revert cannot clear it and
-                    // there is no instant with the network open. On failure the
-                    // session is deliberately kept up: no leak beats a broken
-                    // disconnect, and the caller can retry.
-                    run_netblock(runner, |b, r| b.install_lockdown(r))
-                        .await
-                        .map_err(|e| {
-                            Event::error(
-                                "tunnel",
-                                format!("lockdown block install failed, session kept up: {e}"),
-                            )
-                        })?;
-                    drop(tunnel.lock().expect("tunnel mutex").take());
-                    // Normalize: with the lockdown artifact holding, a stale
-                    // engine block (dead predecessor) has no reason to stay.
-                    if let Err(error) = run_netblock(runner, |b, r| b.clear_engine_block(r)).await {
-                        eprintln!("warrend: stale engine block sweep failed: {error}");
-                    }
-                }
-                StopAction::RestoreNetwork => {
-                    drop(tunnel.lock().expect("tunnel mutex").take());
-                    // Sweep whatever is left: a dead predecessor's rules, a
-                    // previous lockdown block, a stale DNS override. A no-op
-                    // right after the drop reverted a live session.
-                    if let Err(error) = run_netblock(runner, netblock::revert_network).await {
-                        eprintln!("warrend: disconnect sweep failed: {error}");
-                    }
-                }
-            }
+            disconnect_session(tunnel, runner, lockdown.load(Ordering::SeqCst)).await?;
             Ok(Some(Event::state(ConnState::Disconnected)))
         }
     }
+}
+
+/// The owner's disconnect: ends the held session at its exit, then restores
+/// the network, or under lockdown holds warrend's own block instead.
+async fn disconnect_session<H: SessionEnd>(
+    slot: &Mutex<Option<H>>,
+    runner: &Arc<dyn CmdRunner>,
+    lockdown_on: bool,
+) -> Result<(), Event> {
+    match stop_action(StopTrigger::UserDisconnect, lockdown_on) {
+        StopAction::HoldBlock => {
+            // End the session first, while the engine's kill switch still
+            // holds: it lets the carrier's marked close out and nothing else,
+            // whereas the lockdown block drops every packet, the close
+            // included.
+            let mut held = slot.lock().expect("tunnel mutex").take();
+            if let Some(handle) = held.as_mut() {
+                let _ = tokio::time::timeout(SESSION_END_BUDGET, handle.end_keeping_rules()).await;
+            }
+            // Install the standalone lockdown block BEFORE the engine
+            // teardown: its artifact is warrend's own (distinct table /
+            // anchor), so the engine's RAII revert cannot clear it and
+            // there is no instant with the network open. On failure the
+            // session's kill switch is deliberately kept: no leak beats a
+            // broken disconnect, and the caller can retry.
+            if let Err(e) = run_netblock(runner, |b, r| b.install_lockdown(r)).await {
+                *slot.lock().expect("tunnel mutex") = held;
+                return Err(Event::error(
+                    "tunnel",
+                    format!("lockdown block install failed, the kill switch stays: {e}"),
+                ));
+            }
+            drop(held);
+            // Normalize: with the lockdown artifact holding, a stale
+            // engine block (dead predecessor) has no reason to stay.
+            if let Err(error) = run_netblock(runner, |b, r| b.clear_engine_block(r)).await {
+                eprintln!("warrend: stale engine block sweep failed: {error}");
+            }
+        }
+        StopAction::RestoreNetwork => {
+            end_held_session(slot, false).await;
+            // Sweep whatever is left: a dead predecessor's rules, a
+            // previous lockdown block, a stale DNS override. A no-op
+            // right after the end reverted a live session.
+            if let Err(error) = run_netblock(runner, netblock::revert_network).await {
+                eprintln!("warrend: disconnect sweep failed: {error}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Resolves the exit and brings the TUN datapath up.
@@ -851,7 +930,8 @@ async fn connect_session(
     exit_pubkey_hex: &str,
 ) -> Result<TunDatapathHandle, Event> {
     let exit = find_exit(client, exit_pubkey_hex).await?;
-    // An empty name lets the OS pick the TUN interface.
+    // An empty name lets macOS pick the TUN interface; on Linux the engine
+    // names it.
     client
         .start_tun_multihop(&exit, "")
         .await
@@ -1476,6 +1556,266 @@ mod connect_orchestration_tests {
             self.tl.engine_table_present.store(false, Ordering::SeqCst);
             self.tl.push("session_teardown");
         }
+    }
+
+    /// Ending the fake session at its exit only records it: the engine's end
+    /// changes no rule, and its close's teardown is the drop above.
+    impl SessionEnd for FakeSession {
+        async fn end_and_revert(self) {
+            self.tl.push("session_ended");
+        }
+        async fn end_keeping_rules(&mut self) {
+            self.tl.push("session_ended");
+        }
+    }
+
+    /// A session whose exit is dead or silent, with an end that never
+    /// completes: what a stop does then is bounded by the end budget alone.
+    struct SilentSession {
+        tl: Arc<Timeline>,
+    }
+
+    impl Drop for SilentSession {
+        fn drop(&mut self) {
+            self.tl.engine_table_present.store(false, Ordering::SeqCst);
+            self.tl.push("session_teardown");
+        }
+    }
+
+    impl SessionEnd for SilentSession {
+        async fn end_and_revert(self) {
+            std::future::pending::<()>().await;
+        }
+        async fn end_keeping_rules(&mut self) {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// A command runner that records the firewall steps on the timeline, so
+    /// the order of the lockdown block and the session's end can be read.
+    struct TimelineRunner {
+        tl: Arc<Timeline>,
+        /// Fails the block install, as an nft or pf error would.
+        fail_block_install: bool,
+    }
+
+    impl CmdRunner for TimelineRunner {
+        fn privileged(&self) -> bool {
+            true
+        }
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            stdin: Option<&str>,
+        ) -> std::io::Result<cmd::CmdOutput> {
+            let block_install = (program == "nft" && args == ["-f", "-"] && stdin.is_some())
+                || (program == "pfctl" && args.contains(&"-f") && stdin.is_some());
+            if block_install {
+                if self.fail_block_install {
+                    return Ok(cmd::testing::fail_with("install refused"));
+                }
+                self.tl.warrend_block.store(true, Ordering::SeqCst);
+                self.tl.push("block_install");
+            }
+            Ok(cmd::testing::ok_with(""))
+        }
+    }
+
+    fn timeline_runner(tl: &Arc<Timeline>) -> Arc<dyn CmdRunner> {
+        Arc::new(TimelineRunner {
+            tl: tl.clone(),
+            fail_block_install: false,
+        })
+    }
+
+    /// A live session in a slot: its engine table is up.
+    fn live_slot(tl: &Arc<Timeline>) -> Arc<Mutex<Option<FakeSession>>> {
+        tl.engine_table_present.store(true, Ordering::SeqCst);
+        slot_with(Some(FakeSession { tl: tl.clone() }))
+    }
+
+    #[tokio::test]
+    async fn every_stop_ends_the_session_at_its_exit_and_holds_or_restores_as_its_posture_says() {
+        // A session left open at the exit keeps its token serial there for the
+        // idle timeout, and the wallet's next sessions are refused as the device
+        // limit once five are: every stop ends it, whatever the posture does
+        // with the rules afterwards.
+        for (trigger, lockdown) in [
+            (StopTrigger::DaemonShutdown, false),
+            (StopTrigger::DaemonShutdown, true),
+            (StopTrigger::OwnerConnectionLost, false),
+            (StopTrigger::OwnerConnectionLost, true),
+        ] {
+            let tl = Arc::new(Timeline::default());
+            let slot = live_slot(&tl);
+
+            let (action, held) = stop_session(&slot, trigger, lockdown).await;
+
+            let events = tl.events();
+            assert!(held, "{trigger:?}/{lockdown}: the live session was held");
+            assert_eq!(
+                events.first(),
+                Some(&"session_ended"),
+                "{trigger:?}/{lockdown}: the session must be ended at its exit first: {events:?}"
+            );
+            match action {
+                StopAction::HoldBlock => assert!(
+                    tl.engine_table_present.load(Ordering::SeqCst)
+                        && !events.contains(&"session_teardown"),
+                    "{trigger:?}/{lockdown}: a held block keeps the session's rules: {events:?}"
+                ),
+                StopAction::RestoreNetwork => assert_eq!(
+                    events,
+                    ["session_ended", "session_teardown"],
+                    "{trigger:?}/{lockdown}: a restore reverts the rules after the end"
+                ),
+            }
+            assert!(slot.lock().expect("slot").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_ends_the_session_at_its_exit_before_its_rules_go_and_before_a_lockdown_block(
+    ) {
+        // The lockdown block drops every packet, the close of the session
+        // included: the session is ended while the engine's kill switch still
+        // holds (it lets the carrier's marked close out), then the block goes
+        // up, and only then do the session's rules go.
+        for lockdown in [false, true] {
+            let tl = Arc::new(Timeline::default());
+            let slot = live_slot(&tl);
+
+            disconnect_session(&slot, &timeline_runner(&tl), lockdown)
+                .await
+                .expect("the disconnect completes");
+
+            let events = tl.events();
+            assert!(
+                at(&events, "session_ended") < at(&events, "session_teardown"),
+                "lockdown {lockdown}: the session is ended at its exit before its rules go: {events:?}"
+            );
+            if lockdown {
+                let ended = at(&events, "session_ended");
+                let blocked = at(&events, "block_install");
+                let reverted = at(&events, "session_teardown");
+                assert!(
+                    ended < blocked,
+                    "the session ends before the block, which would drop its close: {events:?}"
+                );
+                assert!(
+                    blocked < reverted,
+                    "the block holds before the session's rules go: {events:?}"
+                );
+                assert!(
+                    tl.protected(),
+                    "lockdown keeps the host blocked: {events:?}"
+                );
+            }
+            assert!(slot.lock().expect("slot").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lockdown_disconnect_whose_block_cannot_go_up_keeps_the_kill_switch() {
+        // No block, no teardown: the session's own rules keep the host closed
+        // and the caller can retry the disconnect.
+        let tl = Arc::new(Timeline::default());
+        let slot = live_slot(&tl);
+        let runner: Arc<dyn CmdRunner> = Arc::new(TimelineRunner {
+            tl: tl.clone(),
+            fail_block_install: true,
+        });
+
+        let answer = disconnect_session(&slot, &runner, true).await;
+
+        assert!(answer.is_err(), "the failed block is reported");
+        let events = tl.events();
+        assert!(
+            !events.contains(&"session_teardown"),
+            "no teardown when no block replaces the session's rules: {events:?}"
+        );
+        assert!(
+            tl.engine_table_present.load(Ordering::SeqCst),
+            "the session's kill switch must stay: {events:?}"
+        );
+        assert!(
+            slot.lock().expect("slot").is_some(),
+            "the handle stays, so a retried disconnect can still revert it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_ends_the_prior_session_at_its_exit_before_the_new_one_dials() {
+        // The new session may take the token serial the prior one held: the
+        // prior one must be gone at its exit before the dial.
+        let tl = Arc::new(Timeline::default());
+        let slot = live_slot(&tl);
+        let fw = FakeFirewall {
+            tl: tl.clone(),
+            engine_held: false,
+        };
+        let bring = {
+            let tl = tl.clone();
+            move || async move {
+                tl.engine_table_present.store(true, Ordering::SeqCst);
+                tl.push("new_up");
+                Ok(FakeSession { tl })
+            }
+        };
+
+        connect_orchestrated(&slot, &fw, false, bring)
+            .await
+            .expect("reconnect succeeds");
+
+        let events = tl.events();
+        assert!(
+            at(&events, "guard_install") < at(&events, "session_ended")
+                && at(&events, "session_ended") < at(&events, "new_up"),
+            "the prior session ends at its exit under the guard, before the dial: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_silent_exit_never_holds_the_network_past_the_end_budget() {
+        // A dead or silent exit never answers the close: the network is given
+        // back (or the block held) within the end budget all the same.
+        let tl = Arc::new(Timeline::default());
+        tl.engine_table_present.store(true, Ordering::SeqCst);
+        let slot = Arc::new(Mutex::new(Some(SilentSession { tl: tl.clone() })));
+        let started = tokio::time::Instant::now();
+
+        disconnect_session(&slot, &timeline_runner(&tl), false)
+            .await
+            .expect("the disconnect completes");
+
+        let took = started.elapsed();
+        assert!(
+            took < SESSION_END_BUDGET + std::time::Duration::from_millis(500),
+            "the restore waited {took:?} on a silent exit"
+        );
+        assert!(
+            !tl.engine_table_present.load(Ordering::SeqCst),
+            "the session's rules are reverted once the budget is spent: {:?}",
+            tl.events()
+        );
+
+        let tl = Arc::new(Timeline::default());
+        tl.engine_table_present.store(true, Ordering::SeqCst);
+        let slot = Arc::new(Mutex::new(Some(SilentSession { tl: tl.clone() })));
+        let started = tokio::time::Instant::now();
+
+        stop_session(&slot, StopTrigger::DaemonShutdown, true).await;
+
+        let took = started.elapsed();
+        assert!(
+            took < SESSION_END_BUDGET + std::time::Duration::from_millis(500),
+            "a lockdown stop waited {took:?} on a silent exit"
+        );
+        assert!(
+            tl.engine_table_present.load(Ordering::SeqCst),
+            "a lockdown stop keeps the session's rules even when its end timed out"
+        );
     }
 
     struct FakeFirewall {

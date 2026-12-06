@@ -48,7 +48,7 @@ App to daemon (requests):
 |---|---|---|
 | `configure` | `mnemonic`, `apiBase`, `serverPubkeyPin`, `multihopRootPin?`, `daita?`, `daitaMachine?`, `requestIpv6?`, `lockdown?`, `appVersion?`, `deviceId?`, `deviceName?` | Bind identity + account API and the client build options. The daemon derives and zeroizes the key; it never logs the mnemonic. With all three device fields it registers the app's own device (warren-core doc 115), so the install is one device of its account; any other combination of them is refused. |
 | `connect` | `exitPubkeyHex`, `dnsOverTunnel` | Bring up a system-VPN session to the exit (Ed25519 id from `listExits`). |
-| `disconnect` | none | Tear the session down. |
+| `disconnect` | none | End the session at its exit, then tear the datapath down (restore the network, or under lockdown hold warrend's own block). Answered by `draining`, then `disconnected`. |
 
 Daemon to app (events):
 
@@ -68,6 +68,15 @@ only component that needs privilege. It must:
    `error` event categories above.
 3. Own the TUN device, split-default routing, DNS push and the killswitch, and
    tear them all down on `disconnect` or daemon exit (fail-closed).
+   Every stop (`disconnect`, SIGINT, SIGTERM, the owner connection gone, a
+   `connect` that replaces a live session) first ends the session at its exit,
+   while the killswitch still holds, so the close leaves by the carrier and
+   nothing else leaves; only then are the routes, DNS and killswitch reverted,
+   or kept installed when the stop holds the block (lockdown, a vanished
+   owner). A session left open would keep its token serial at the exit for
+   the idle timeout, and five of them refuse the wallet's next session as the
+   device limit. The end is bounded: an exit that is dead or silent delays
+   the restore (or the held block) by 1.5 s at most.
 4. Bootstrap privilege per OS: polkit (Linux), a launchd helper (macOS) or a
    Windows service, with a single elevation.
 
