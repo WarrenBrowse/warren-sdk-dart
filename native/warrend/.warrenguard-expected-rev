@@ -12,4 +12,4 @@
 # Bump this in lockstep whenever you bump the consumed `warren-sdk` rev: set it to
 # the new rev's `.warrenguard-version`
 # (`git -C ../warren-sdk-rs show <rev>:.warrenguard-version`).
-ed1e11a6b6889fe8b147b7bb4f1b341d375697ea
+f34ac6dba817f74182631e499e1eaa70ba60fef2
