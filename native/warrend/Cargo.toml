@@ -15,7 +15,7 @@ path = "src/main.rs"
 # Pinned by rev to carry the socket-marked control-plane transport: the
 # `marked-transport` feature tags warrend's control-plane HTTP client with the
 # Warren tunnel fwmark, so the tightened `meta mark` connecting guard permits it.
-warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "38353243531ee6e7768529190098fdb244ddf66d", features = [
+warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "9a9989bfe451186213faf595b61013f387fbda06", features = [
     "experimental-tun",
     "marked-transport",
 ] }
@@ -58,7 +58,7 @@ zeroize = "1"
 [dev-dependencies]
 # The engine's fake token exit and issuer, at the engine rev the crate pins,
 # so a test reads which setup request the daemon's client sends.
-warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "38353243531ee6e7768529190098fdb244ddf66d" }
+warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "9a9989bfe451186213faf595b61013f387fbda06" }
 ed25519-dalek = "2"
 
 [patch."https://github.com/WarrenBrowse/warrenguard.git"]
