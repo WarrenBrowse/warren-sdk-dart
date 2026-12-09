@@ -378,5 +378,10 @@ enum WarrenFatalCauseDto {
   /// account: only signing in again as a new device brings it back. Set on
   /// a connect refused for it; the engine's own verdicts never carry it.
   deviceRevoked,
+
+  /// The account moved to another recovery phrase and is closed (decision
+  /// D17): the SDK signs nothing more for it, and only signing in with the
+  /// new phrase brings the user back. Set on an API call refused for it.
+  accountClosed,
   ;
 }
