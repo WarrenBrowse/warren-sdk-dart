@@ -202,8 +202,9 @@ class _Request {
   final String body;
 }
 
-/// A loopback stand-in for the account registry: answers every request with
-/// the configured status and JSON body, and records what it was sent.
+/// A loopback stand-in for the account registry: answers every /v1 request
+/// with the configured status and JSON body, every /v2 one with 404, and
+/// records what it was sent.
 class _Registry {
   _Registry._(this._server) {
     _server.listen(_serve);
@@ -245,6 +246,13 @@ class _Registry {
         recorded.target == '/v1/devices' &&
         !_registered.isCompleted) {
       _registered.complete(recorded);
+    }
+    // An API without authentication /v2: the engine's login is answered 404,
+    // so its signed calls stay on /v1 and meet the configured answer.
+    if (recorded.target.startsWith('/v2/')) {
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+      return;
     }
     request.response.statusCode = _status;
     final json = _json;
