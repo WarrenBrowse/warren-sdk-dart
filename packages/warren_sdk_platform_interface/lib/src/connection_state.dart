@@ -117,6 +117,11 @@ enum WarrenFatalCause {
   /// (warren-core doc 115). The app disconnects, forgets the device identity
   /// and asks for the recovery phrase again.
   deviceRevoked,
+
+  /// The account moved to another recovery phrase and is closed (decision
+  /// D17). The SDK signs nothing more for it: the user signs in with the new
+  /// phrase.
+  accountClosed,
 }
 
 /// The connection failed and will not be retried automatically.
@@ -180,6 +185,7 @@ ConnectionFailed connectionFailed(WarrenFatalCause? cause) => ConnectionFailed(
         WarrenFatalCause.clockSkew => 'tunnel/clock-skew',
         WarrenFatalCause.updateRequired => 'tunnel/update-required',
         WarrenFatalCause.deviceRevoked => 'tunnel/device-revoked',
+        WarrenFatalCause.accountClosed => 'tunnel/account-closed',
       },
       message: switch (cause) {
         null => 'the connection failed and will not be retried',
@@ -204,6 +210,9 @@ ConnectionFailed connectionFailed(WarrenFatalCause? cause) => ConnectionFailed(
         WarrenFatalCause.deviceRevoked =>
           'this device was disconnected from another device of the account; '
               'sign in again with the recovery phrase',
+        WarrenFatalCause.accountClosed =>
+          'this account moved to another recovery phrase; sign in with the new '
+              'phrase',
       },
       cause: cause,
     );

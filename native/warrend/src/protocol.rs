@@ -202,6 +202,10 @@ pub enum WireFatalCause {
     /// Not an engine `FatalCause`: the daemon reads it from the engine's
     /// device registry state.
     DeviceRevoked,
+    /// The account moved to another recovery phrase and is closed: the SDK
+    /// signs nothing more for it. Not an engine `FatalCause` either: the API
+    /// answers it.
+    AccountClosed,
 }
 
 impl From<FatalCause> for WireFatalCause {

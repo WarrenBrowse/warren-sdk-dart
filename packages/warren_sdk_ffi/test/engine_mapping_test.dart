@@ -485,6 +485,12 @@ void main() {
         mapFatalCause(WarrenFatalCauseDto.deviceRevoked),
         WarrenFatalCause.deviceRevoked,
       );
+      // An account that moved to another recovery phrase is terminal, told
+      // apart from an update.
+      expect(
+        mapFatalCause(WarrenFatalCauseDto.accountClosed),
+        WarrenFatalCause.accountClosed,
+      );
       // Every engine kind reaches its own public kind: no two collapse.
       final mapped = WarrenFatalCauseDto.values.map(mapFatalCause).toList();
       expect(mapped.toSet().length, WarrenFatalCauseDto.values.length);
@@ -524,6 +530,17 @@ void main() {
         failed.message,
         "no entry relay is reachable on this network's address families; "
         'change network, or unpin an entry country this network cannot reach',
+      );
+    });
+
+    test('an account that moved says to sign in with the new phrase', () {
+      final failed = connectionFailed(WarrenFatalCause.accountClosed);
+
+      expect(failed.code, 'tunnel/account-closed');
+      expect(
+        failed.message,
+        'this account moved to another recovery phrase; sign in with the new '
+        'phrase',
       );
     });
 

@@ -122,6 +122,15 @@ void main() {
       expect(e.fatalCause, WarrenFatalCause.updateRequired);
     });
 
+    test('carries an account that moved by its name', () {
+      final e = parse({
+        'kind': 'api',
+        'message': 'moved',
+        'fatalCause': 'accountClosed',
+      });
+      expect(e.fatalCause, WarrenFatalCause.accountClosed);
+    });
+
     test('reads a fatal cause this client does not know as a refusal', () {
       // Still definitive: read as retryable, it would loop a fatal forever.
       final e = parse({

@@ -1096,6 +1096,9 @@ fn map_sdk_error(error: SdkError) -> Event {
         // The API refuses this build's authentication for the account: only
         // an update of the app ends it.
         SdkError::Api(ClientError::UpdateRequired) => Some(WireFatalCause::UpdateRequired),
+        // The account moved to another phrase: terminal, nothing is signed
+        // for it again.
+        SdkError::Api(ClientError::AccountClosed) => Some(WireFatalCause::AccountClosed),
         // The supervisor stopped the first session on the engine's verdict.
         SdkError::FirstSession(_) => error.retryability().fatal_cause().map(WireFatalCause::from),
         _ => None,
@@ -2185,6 +2188,15 @@ mod error_mapping_tests {
         let json = serde_json::to_value(&event).expect("event json");
         assert_eq!(json["kind"], "api");
         assert_eq!(json["fatalCause"], "updateRequired");
+    }
+
+    #[test]
+    fn an_account_that_moved_crosses_the_ipc_as_account_closed() {
+        let event = map_sdk_error(SdkError::Api(ClientError::AccountClosed));
+
+        let json = serde_json::to_value(&event).expect("event json");
+        assert_eq!(json["kind"], "api");
+        assert_eq!(json["fatalCause"], "accountClosed");
     }
 
     #[test]

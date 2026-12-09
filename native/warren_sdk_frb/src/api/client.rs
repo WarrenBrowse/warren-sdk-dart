@@ -527,8 +527,11 @@ fn map_client_error(error: ClientError) -> WarrenFfiError {
     // The API refusing this build's authentication for the account is the
     // same verdict as the exits refusing its seal: only an update ends it,
     // and the app already renders that cause.
+    // An account that moved to another phrase is terminal: the SDK signs
+    // nothing more for it.
     let fatal = match &error {
         ClientError::UpdateRequired => Some(WarrenFatalCauseDto::UpdateRequired),
+        ClientError::AccountClosed => Some(WarrenFatalCauseDto::AccountClosed),
         _ => None,
     };
     WarrenFfiError {
@@ -1012,6 +1015,17 @@ mod tests {
         assert!(matches!(
             mapped.fatal,
             Some(WarrenFatalCauseDto::UpdateRequired)
+        ));
+    }
+
+    #[test]
+    fn an_account_that_moved_crosses_the_bridge_as_account_closed() {
+        let mapped = map_sdk_error(SdkError::Api(ClientError::AccountClosed));
+
+        assert!(matches!(mapped.kind, WarrenErrorKind::Api));
+        assert!(matches!(
+            mapped.fatal,
+            Some(WarrenFatalCauseDto::AccountClosed)
         ));
     }
 
