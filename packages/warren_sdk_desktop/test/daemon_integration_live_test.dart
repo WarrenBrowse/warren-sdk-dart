@@ -41,7 +41,10 @@ void main() {
       setUp(() async {
         final dir = await Directory.systemTemp.createTemp('warrend_it');
         socketPath = '${dir.path}/d.sock';
-        daemon = await Process.start(daemonBin, [socketPath]);
+        // Its own state directory beside the socket: the platform's is
+        // root's, and the daemon refuses to start without one it can hold.
+        daemon =
+            await Process.start(daemonBin, [socketPath, '${dir.path}/state']);
         // Wait for the daemon to announce it is listening.
         await daemon.stderr
             .transform(const SystemEncoding().decoder)

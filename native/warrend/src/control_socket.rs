@@ -228,7 +228,7 @@ fn create_dir_if_missing(dir: &Path) -> Result<()> {
 }
 
 /// Opens a directory without following a link in its last component.
-fn open_dir(dir: &Path) -> io::Result<OwnedFd> {
+pub fn open_dir(dir: &Path) -> io::Result<OwnedFd> {
     let dir = CString::new(dir.as_os_str().as_bytes())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     // SAFETY: the pointer is valid; the returned descriptor is owned below.
@@ -245,7 +245,7 @@ fn open_dir(dir: &Path) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn fstat(fd: &OwnedFd) -> io::Result<libc::stat> {
+pub fn fstat(fd: &OwnedFd) -> io::Result<libc::stat> {
     let mut meta = MaybeUninit::<libc::stat>::uninit();
     // SAFETY: the pointer is valid and `meta` is only read on success.
     if unsafe { libc::fstat(fd.as_raw_fd(), meta.as_mut_ptr()) } != 0 {
@@ -255,7 +255,7 @@ fn fstat(fd: &OwnedFd) -> io::Result<libc::stat> {
     Ok(unsafe { meta.assume_init() })
 }
 
-fn file_type(meta: &libc::stat) -> libc::mode_t {
+pub fn file_type(meta: &libc::stat) -> libc::mode_t {
     meta.st_mode & libc::S_IFMT
 }
 
@@ -263,7 +263,7 @@ fn file_type(meta: &libc::stat) -> libc::mode_t {
 /// Linux and a `u16` on macOS, so the conversion is needed on one platform
 /// and useless on the other.
 #[allow(clippy::useless_conversion)]
-fn mode_bits(meta: &libc::stat) -> u32 {
+pub fn mode_bits(meta: &libc::stat) -> u32 {
     u32::from(meta.st_mode)
 }
 

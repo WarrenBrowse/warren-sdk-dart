@@ -13,11 +13,10 @@ use warren_sdk::api::{ClientError, DeviceId};
 use warren_sdk::discovery::{Relay, VerifiedExit};
 use warren_sdk::identity::WarrenIdentity;
 use warren_sdk::net::ProxyConfig;
-use warren_sdk::product::{Environment, UnprovisionedAnchor};
+use warren_sdk::product::TrustAnchors;
 use warren_sdk::{
     AnchorStore, Circuit, DefaultClient, FileAnchorStore, FileGenerationStore, FileServerKeyStore,
-    FirstSessionError, FollowedAnchors, InMemoryAnchorStore, SdkError, WarrenClient,
-    WarrenClientBuilder,
+    FirstSessionError, InMemoryAnchorStore, SdkError, WarrenClient, WarrenClientBuilder,
 };
 use zeroize::Zeroize;
 
@@ -142,19 +141,18 @@ impl WarrenClientFrb {
         let identity =
             identity_result.map_err(|_| err(WarrenErrorKind::Identity, "invalid mnemonic"))?;
         let address = identity.address();
-        let channel = channel_environment(&server_pubkey_pin, multihop_root_pin.as_deref());
+        // The pins as given, and the `/v3` anchors of the one environment
+        // they name, the SDK's rule for a client that pins its keys itself.
+        let anchors = TrustAnchors::from_pins(&[server_pubkey_pin], multihop_root_pin.as_slice());
 
         let mut builder = bridge_admission(WarrenClient::builder())
             .identity(identity)
             .api_base(api_base)
-            .server_pubkey_pin(server_pubkey_pin);
+            .trust_anchors(&anchors);
         if !api_alternative_hosts.is_empty() {
             // Anti-censorship fallback: the engine tries these hosts (and a no-SNI
             // retry transport) when the primary API base is blocked.
             builder = builder.api_alternative_hosts(api_alternative_hosts);
-        }
-        if let Some(root) = multihop_root_pin {
-            builder = builder.multihop_root_pubkey_pin(root);
         }
         if daita {
             builder = builder.daita();
@@ -169,9 +167,7 @@ impl WarrenClientFrb {
         if let Some(dir) = state_dir.as_deref() {
             builder = keep_state(builder, dir)?;
         }
-        builder = follow_anchors(builder, state_dir.as_deref(), |store| {
-            channel.and_then(|environment| FollowedAnchors::shipped(environment, store))
-        })?;
+        builder = builder.anchor_store(anchor_store(state_dir.as_deref())?);
         let mut device_name = None;
         if let Some(app_version) = app_version {
             let dir = state_dir.as_deref().ok_or_else(|| {
@@ -574,19 +570,17 @@ fn keep_state(
         .token_rotation(warren_sdk::kept_token_rotation(&dir.join("token_rotation"))))
 }
 
-/// Follows the anchors `anchors` builds on the client's anchor store: the
-/// file in `state_dir`, so a restarted client verifies under the generation
-/// it reached and still refuses a `404` on a `/v3` route it verified a
-/// document from. Without a state directory the store is the process's
-/// memory. An anchor file that exists and cannot be read is refused as the
-/// other state files are: started from memory instead, the client would
-/// lose its marks and read a legacy route again on a `404`.
-fn follow_anchors(
-    builder: WarrenClientBuilder,
+/// The store the client keeps its anchors in: the file in `state_dir`, so a
+/// restarted client verifies under the generation it reached and still
+/// refuses a `404` on a `/v3` route it verified a document from. Without a
+/// state directory the store is the process's memory. An anchor file that
+/// exists and cannot be read, or a directory that takes no file, is refused
+/// as the other state files are: started from memory instead, the client
+/// would lose its marks and read a legacy route again on a `404`.
+fn anchor_store(
     state_dir: Option<&std::path::Path>,
-    anchors: impl FnOnce(Arc<dyn AnchorStore>) -> Option<FollowedAnchors>,
-) -> Result<WarrenClientBuilder, WarrenFfiError> {
-    let store: Arc<dyn AnchorStore> = match state_dir {
+) -> Result<Arc<dyn AnchorStore>, WarrenFfiError> {
+    Ok(match state_dir {
         Some(dir) => Arc::new(FileAnchorStore::new(dir.join(ANCHORS_FILE)).map_err(|_| {
             err(
                 WarrenErrorKind::Api,
@@ -594,31 +588,7 @@ fn follow_anchors(
             )
         })?),
         None => Arc::new(InMemoryAnchorStore::default()),
-    };
-    Ok(match anchors(store) {
-        Some(followed) => builder.followed_anchors(followed),
-        None => builder,
     })
-}
-
-/// The environment whose keys the app pins, whose composite anchors this
-/// build ships: the channel the client reads the `/v3` documents under.
-/// `None` when the server key, or a multi-hop root the app pins, is no key
-/// of any environment: that stack signs with no anchor of this build, so
-/// its documents are read from the legacy routes under the pins alone, as
-/// the SDK resolves an overridden key. A blank root is no root, as the SDK
-/// reads a blank override.
-fn channel_environment(server_pin: &str, root_pin: Option<&str>) -> Option<Environment> {
-    let root_pin = root_pin.map(str::trim).filter(|root| !root.is_empty());
-    Environment::ALL.into_iter().find(|environment| {
-        holds(environment.server_pubkeys_hex(), server_pin)
-            && root_pin.is_none_or(|root| holds(environment.multihop_root_pubkeys_hex(), root))
-    })
-}
-
-/// Whether `pin` is one of the keys of `table`.
-fn holds(table: Result<&'static [&'static str], UnprovisionedAnchor>, pin: &str) -> bool {
-    table.is_ok_and(|keys| keys.iter().any(|key| key.eq_ignore_ascii_case(pin.trim())))
 }
 
 /// How every client of the bridge is admitted at an exit: by the wallet's
@@ -1226,13 +1196,10 @@ mod documents_v3_tests {
         ClientError, FollowedAnchors, HttpRequest, HttpResponse, HttpTransport, TransportError,
     };
     use warren_sdk::identity::WarrenIdentity;
-    use warren_sdk::{SdkError, WarrenClient};
+    use warren_sdk::{AnchorStore, SdkError, WarrenClient};
     use warrenguard_suite::signature::{SignedSuccession, SuccessionStatement};
 
-    use super::{
-        bridge_admission, channel_environment, follow_anchors, keep_state, WarrenClientFrb,
-        ANCHORS_FILE,
-    };
+    use super::{anchor_store, bridge_admission, keep_state, WarrenClientFrb, ANCHORS_FILE};
     use crate::api::error::WarrenErrorKind;
     use crate::api::identity::generate_mnemonic;
 
@@ -1360,13 +1327,13 @@ mod documents_v3_tests {
         let Ok(builder) = keep_state(builder, dir) else {
             panic!("the state directory is usable");
         };
-        let held = follower(held);
-        let Ok(builder) = follow_anchors(builder, Some(dir), move |store| {
-            Some(FollowedAnchors::new(held, None, store))
-        }) else {
+        let Ok(store) = anchor_store(Some(dir)) else {
             panic!("the anchor file is usable");
         };
-        builder.build_with_transport(routes.clone()).expect("build")
+        builder
+            .followed_anchors(FollowedAnchors::new(follower(held), None, store))
+            .build_with_transport(routes.clone())
+            .expect("build")
     }
 
     fn state_dir() -> tempfile::TempDir {
@@ -1426,6 +1393,40 @@ mod documents_v3_tests {
     }
 
     #[tokio::test]
+    async fn a_bridge_client_created_over_its_state_directory_keeps_its_channels_marks() {
+        let dir = state_dir();
+        let scope = Environment::Beta
+            .anchor_table(Anchor::ServerKey)
+            .expect("beta")
+            .subject();
+        // A route a client created earlier over this directory verified a
+        // document from.
+        warren_sdk::FileAnchorStore::new(dir.path().join(ANCHORS_FILE))
+            .expect("the anchor file")
+            .store_seen(&scope, &["/v3/exits".to_owned()]);
+
+        let created = WarrenClientFrb::create(
+            generate_mnemonic(),
+            BASE.to_owned(),
+            Vec::new(),
+            first(Environment::Beta.server_pubkeys_hex()).to_owned(),
+            None,
+            false,
+            None,
+            false,
+            Some(dir.path().to_string_lossy().into_owned()),
+            None,
+        )
+        .await;
+
+        let Ok(client) = created else {
+            panic!("a beta client builds");
+        };
+        let anchors = client.inner.api().followed_anchors().expect("beta's");
+        assert!(anchors.v3_seen().is_seen("/v3/exits"));
+    }
+
+    #[tokio::test]
     async fn a_bridge_client_whose_anchor_file_cannot_be_read_is_refused() {
         let dir = state_dir();
         std::fs::create_dir(dir.path().join(ANCHORS_FILE)).unwrap();
@@ -1462,67 +1463,42 @@ mod documents_v3_tests {
         table.expect("provisioned")[0]
     }
 
-    #[test]
-    fn the_channel_is_the_environment_whose_keys_the_app_pins() {
+    /// The bridge reads its channel from its pins by the SDK's rule
+    /// (`TrustAnchors::from_pins`, tested there): the anchors of the
+    /// environment both pins name, none for a server key or a root of no
+    /// environment.
+    #[tokio::test]
+    async fn a_bridge_client_follows_the_channel_its_pins_name() {
         let server = first(Environment::Beta.server_pubkeys_hex());
         let root = first(Environment::Beta.multihop_root_pubkeys_hex());
-        let staging = first(Environment::Staging.server_pubkeys_hex());
-
-        assert_eq!(channel_environment(server, None), Some(Environment::Beta));
-        assert_eq!(
-            channel_environment(&server.to_uppercase(), Some(root)),
-            Some(Environment::Beta)
-        );
-        assert_eq!(
-            channel_environment(staging, None),
-            Some(Environment::Staging)
-        );
-        assert_eq!(
-            channel_environment(server, Some("  ")),
-            Some(Environment::Beta),
-            "a blank root is no root"
-        );
-    }
-
-    #[test]
-    fn a_pin_no_environment_holds_follows_no_anchor() {
-        let server = first(Environment::Beta.server_pubkeys_hex());
         let foreign = "ab".repeat(32);
-
-        assert_eq!(channel_environment(&foreign, None), None);
-        assert_eq!(
-            channel_environment(server, Some(&foreign)),
-            None,
-            "a stack whose root is overridden signs with no anchor of this build"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_bridge_client_pinning_its_channel_key_follows_that_channel() {
-        let server = first(Environment::Beta.server_pubkeys_hex());
-        let create = |pin: String| {
-            WarrenClientFrb::create(
+        let follows = |pin: &str, root: Option<&str>| {
+            let create = WarrenClientFrb::create(
                 generate_mnemonic(),
                 BASE.to_owned(),
                 Vec::new(),
-                pin,
-                None,
+                pin.to_owned(),
+                root.map(str::to_owned),
                 false,
                 None,
                 false,
                 None,
                 None,
-            )
+            );
+            async move {
+                let Ok(client) = create.await else {
+                    panic!("the client builds");
+                };
+                client.inner.api().followed_anchors().is_some()
+            }
         };
 
-        let Ok(beta) = create(server.to_owned()).await else {
-            panic!("a beta client builds");
-        };
-        let Ok(other) = create("00".repeat(32)).await else {
-            panic!("a client of another stack builds");
-        };
-
-        assert!(beta.inner.api().followed_anchors().is_some());
-        assert!(other.inner.api().followed_anchors().is_none());
+        assert!(follows(server, None).await, "the beta server key");
+        assert!(follows(server, Some(root)).await, "and the beta root");
+        assert!(!follows(&foreign, None).await, "a key of no environment");
+        assert!(
+            !follows(server, Some(&foreign)).await,
+            "a stack whose root is overridden signs with no anchor of this build"
+        );
     }
 }

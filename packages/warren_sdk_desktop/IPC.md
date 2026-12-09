@@ -40,13 +40,30 @@ client.
 - Framing: each message is a 4-byte big-endian length prefix followed by that
   many bytes of UTF-8 JSON, capped at 16 MiB. See `FrameCodec` / `FrameReader`.
 
+## State directory
+
+The daemon keeps the anchors its clients follow in a state directory of its
+own, never one the app names: `/var/lib/warrend` on Linux and
+`/Library/Application Support/Warren` on macOS, or the second argument
+(`warrend [SOCKET_PATH [STATE_DIR]]`). It holds the succession statements the
+anchors were followed along (`anchors`) and the `/v3` routes a client verified
+a document from (`anchors.v3-seen`), so a client of a later connect, or of a
+restarted daemon, verifies under the generation reached and refuses a `404` on
+such a route instead of reading its legacy route. The daemon creates the
+directory with mode `0700` when it is missing and refuses to start when it is a
+link, belongs to another account, opens to group or others, cannot hold the
+store, or sits under a directory another account can rearrange (one not owned
+by root or the daemon's account, or writable by group or others without the
+sticky bit): another account able to rewrite or swap it could clear those
+marks.
+
 ## Messages
 
 App to daemon (requests):
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `configure` | `mnemonic`, `apiBase`, `serverPubkeyPin`, `multihopRootPin?`, `daita?`, `daitaMachine?`, `requestIpv6?`, `lockdown?`, `appVersion?`, `deviceId?`, `deviceName?` | Bind identity + account API and the client build options. The daemon derives and zeroizes the key; it never logs the mnemonic. With all three device fields it registers the app's own device (warren-core doc 115), so the install is one device of its account; any other combination of them is refused. When `serverPubkeyPin`, and `multihopRootPin` if given, are keys of an environment this build ships anchors for, the client reads the signed documents from `/v3` under that environment's composite anchors, and a legacy route only on a `404` from a `/v3` route it never verified a document from. |
+| `configure` | `mnemonic`, `apiBase`, `serverPubkeyPin`, `multihopRootPin?`, `daita?`, `daitaMachine?`, `requestIpv6?`, `lockdown?`, `appVersion?`, `deviceId?`, `deviceName?` | Bind identity + account API and the client build options. The daemon derives and zeroizes the key; it never logs the mnemonic. With all three device fields it registers the app's own device (warren-core doc 115), so the install is one device of its account; any other combination of them is refused. When `serverPubkeyPin`, and `multihopRootPin` if given, are keys of exactly one environment this build ships anchors for (the SDK's `TrustAnchors::from_pins`), the client reads the signed documents from `/v3` under that environment's composite anchors, and a legacy route only on a `404` from a `/v3` route no client of the daemon ever verified a document from. The anchor generation reached and those routes are kept in the daemon's state directory (see "State directory"), across connects and daemon restarts. |
 | `connect` | `exitPubkeyHex`, `dnsOverTunnel`, `failoverExitPubkeysHex?`, `pinPolicy?` | Bring up a supervised system-VPN session (see "Supervision" below). With neither optional field, the session stays on `exitPubkeyHex` (the exit's id from `listExits`) and redials it whenever it ends. `failoverExitPubkeysHex`: more exits in priority order; the session stays on the first that connects, keeps redialing it while it restarts, and moves to the next when it does not come back. `pinPolicy` (`strict` or `prefer`, with no failover exit): the exit is pinned through the signed exit list; while the list withdraws it the session waits for it (`strict`) or runs through another exit until it is back (`prefer`). Answered by `connected` once the first session forwards and the kill switch holds, or by an `error`. |
 | `disconnect` | none | End the session at its exit, then tear the datapath down (restore the network, or under lockdown hold warrend's own block). Answered by `draining`, then `disconnected`. |
 
@@ -55,7 +72,7 @@ Daemon to app (events):
 | `type` | Fields | Meaning |
 |---|---|---|
 | `state` | `state` (`connecting`/`connected`/`reconnecting`/`draining`/`failed`/`disconnected`), `cause?`, `pin?`, `exitIndex?` | Connection-state transition. The optional fields come from a supervised session: `cause` says why it is reconnecting (`sessionClosed`, `egressDead`, `pathMoved`, `drained`, `hostRequested`, `endpointRefused`), `pin` where it stands against its pin (`onPin`, `connecting`, `pinnedLocationUnavailable`, `outsidePin`), `exitIndex` which requested exit carries it (0 for `exitPubkeyHex`, then the failover exits in order). A client that does not know them ignores them. |
-| `error` | `kind` (`identity`/`api`/`discovery`/`tunnel`/`privilege`), `message` (redacted), `clockSkew?`, `fatalCause?`, `signedDocument?` | A failure; never carries key, address or IP. A `fatalCause` (`notAuthorized`, `deviceLimit`, `banned`, `policyRefused`, `noReachableEntry`, `clockSkew`, `updateRequired`, `deviceRevoked`, `accountClosed`) is definitive: the client reads it as a terminal failed state. `deviceRevoked` is also sent once, mid-session, when the configured device is revoked from another device of the account; the app then disconnects, forgets the device and asks for the recovery phrase. A `signedDocument` (`refused`, `withdrawn`, with `kind` `discovery`) says a `/v3` signed document was refused under the anchors the daemon's client follows: `refused` for a document those anchors refuse, `withdrawn` for a `404` on a `/v3` route the daemon verified a document from since it started. The daemon keeps no state directory, so those marks live for its process. |
+| `error` | `kind` (`identity`/`api`/`discovery`/`tunnel`/`privilege`), `message` (redacted), `clockSkew?`, `fatalCause?`, `signedDocument?` | A failure; never carries key, address or IP. A `fatalCause` (`notAuthorized`, `deviceLimit`, `banned`, `policyRefused`, `noReachableEntry`, `clockSkew`, `updateRequired`, `deviceRevoked`, `accountClosed`) is definitive: the client reads it as a terminal failed state. `deviceRevoked` is also sent once, mid-session, when the configured device is revoked from another device of the account; the app then disconnects, forgets the device and asks for the recovery phrase. A `signedDocument` (`refused`, `withdrawn`, with `kind` `discovery`) says a `/v3` signed document was refused under the anchors the daemon's client follows: `refused` for a document those anchors refuse, `withdrawn` for a `404` on a `/v3` route a client of the daemon verified a document from, marks the daemon keeps in its state directory. |
 
 ## Supervision
 

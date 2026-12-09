@@ -83,10 +83,10 @@ class WarrenClientConfig {
   /// Optional directory for on-disk persistence of the anti-rollback floors,
   /// the TOFU server pin, the anchor generation the client reached and the
   /// `/v3` routes it verified a document from (the in-process engine; the
-  /// desktop daemon keeps no state directory). Without it those live
-  /// in memory only, so rollback protection and the refusal of a later `404`
-  /// on a `/v3` route do not survive a restart. Pass a private, app-owned
-  /// path.
+  /// desktop daemon keeps its anchors and those marks in its own private
+  /// state directory and ignores this one). Without it those live in memory
+  /// only, so rollback protection and the refusal of a later `404` on a `/v3`
+  /// route do not survive a restart. Pass a private, app-owned path.
   final String? stateDir;
 
   /// The embedding app's version (semver, at most 32 characters of

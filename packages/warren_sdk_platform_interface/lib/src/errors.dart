@@ -148,7 +148,8 @@ final class WarrenDocumentRefusedError extends WarrenDiscoveryError {
 /// Once the API has served `/v3`, only a party able to break the transport
 /// turns its answer into a `404`, so the client keeps what it held and
 /// reads no legacy route. The mark outlives the process where the client
-/// keeps a state directory. It is a [WarrenDiscoveryError], so an existing
+/// keeps a state directory, as the desktop daemon always does. It is a
+/// [WarrenDiscoveryError], so an existing
 /// `on WarrenDiscoveryError` handler still catches it.
 final class WarrenDocumentWithdrawnError extends WarrenDiscoveryError {
   /// Creates the refusal.

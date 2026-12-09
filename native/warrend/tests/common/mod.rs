@@ -36,6 +36,17 @@ pub struct Launch<'a> {
     /// `SUDO_UID` / `SUDO_GID` as sudo would set them. Unset otherwise, even
     /// when the test itself runs under sudo.
     pub sudo_ids: Option<(u32, u32)>,
+    /// The daemon's state directory. Defaults to `state` beside the socket:
+    /// the platform's own is root's.
+    pub state_dir: Option<&'a Path>,
+}
+
+/// The state directory a daemon on `socket` is given by default.
+pub fn default_state_dir(socket: &Path) -> PathBuf {
+    socket
+        .parent()
+        .expect("the socket path names a directory")
+        .join("state")
 }
 
 /// Starts the daemon on `socket` with stderr piped.
@@ -45,6 +56,11 @@ pub fn spawn_daemon(socket: &Path, launch: Launch<'_>) -> Child {
     let mut command = Command::new(env!("CARGO_BIN_EXE_warrend"));
     command
         .arg(socket)
+        .arg(
+            launch
+                .state_dir
+                .map_or_else(|| default_state_dir(socket), Path::to_path_buf),
+        )
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     if let Some(path_variable) = launch.path_variable {

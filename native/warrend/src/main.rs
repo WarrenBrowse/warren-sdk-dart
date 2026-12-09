@@ -23,7 +23,8 @@
 //! escape that needs no healthy daemon (see [`HELP`]).
 //!
 //! Run as root (TUN needs privilege). The socket path is the first argument, or
-//! [`DEFAULT_SOCKET`].
+//! [`DEFAULT_SOCKET`]; the state directory the second, or
+//! [`state_dir::DEFAULT_STATE_DIR`].
 
 mod cmd;
 mod control_socket;
@@ -31,11 +32,12 @@ mod device;
 mod netblock;
 mod posture;
 mod protocol;
+mod state_dir;
 mod supervision;
 
 use std::ffi::OsString;
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -45,10 +47,9 @@ use tokio::net::UnixStream;
 use warren_sdk::api::ClientError;
 use warren_sdk::discovery::VerifiedExit;
 use warren_sdk::identity::WarrenIdentity;
-use warren_sdk::product::{Environment, UnprovisionedAnchor};
+use warren_sdk::product::TrustAnchors;
 use warren_sdk::{
-    AnchorStore, Circuit, FollowedAnchors, InMemoryAnchorStore, SdkError, SupervisedTunHandle,
-    WarrenClient, WarrenClientBuilder,
+    AnchorStore, Circuit, SdkError, SupervisedTunHandle, WarrenClient, WarrenClientBuilder,
 };
 use zeroize::Zeroize;
 
@@ -60,35 +61,23 @@ fn daemon_admission(builder: WarrenClientBuilder) -> WarrenClientBuilder {
     builder.session_admission(warren_sdk::SessionAdmission::TokensOnly)
 }
 
-/// The environment whose keys the app pins, whose composite anchors this
-/// build ships: the channel the client reads the `/v3` documents under.
-/// `None` when the server key, or a multi-hop root the app pins, is no key
-/// of any environment: that stack signs with no anchor of this build, so its
-/// documents are read from the legacy routes under the pins alone, as the
-/// SDK resolves an overridden key, a blank root being no root. The same
-/// rule as the Flutter bridge's.
-fn channel_environment(server_pin: &str, root_pin: Option<&str>) -> Option<Environment> {
-    let root_pin = root_pin.map(str::trim).filter(|root| !root.is_empty());
-    Environment::ALL.into_iter().find(|environment| {
-        holds(environment.server_pubkeys_hex(), server_pin)
-            && root_pin.is_none_or(|root| holds(environment.multihop_root_pubkeys_hex(), root))
-    })
-}
-
-/// The store of the anchors the daemon's clients follow and of the `/v3`
-/// routes they verified a document from, one for the daemon's process.
-/// The app configures a new client at every connect, so a store per client
-/// would forget the marks between two connects and read a legacy route again
-/// on a `404`. The daemon keeps no state directory: a restarted daemon starts
-/// from the shipped generation and follows the served chain again.
-fn daemon_anchors() -> Arc<dyn AnchorStore> {
-    static STORE: std::sync::OnceLock<Arc<InMemoryAnchorStore>> = std::sync::OnceLock::new();
-    STORE.get_or_init(Arc::default).clone()
-}
-
-/// Whether `pin` is one of the keys of `table`.
-fn holds(table: Result<&'static [&'static str], UnprovisionedAnchor>, pin: &str) -> bool {
-    table.is_ok_and(|keys| keys.iter().any(|key| key.eq_ignore_ascii_case(pin.trim())))
+/// Pins the keys the app sends and follows the `/v3` anchors of the one
+/// environment they name, by the SDK's rule for a client that pins its keys
+/// itself ([`TrustAnchors::from_pins`]), keeping them in `anchors`: the
+/// daemon's store, so a client of a later connect, or of a restarted daemon,
+/// verifies under the generation an earlier one reached and still refuses a
+/// `404` on a `/v3` route an earlier one verified a document from. Pins that
+/// name no environment follow no anchor: that stack's documents are read
+/// from the legacy routes under the pins alone.
+fn follow_channel(
+    builder: WarrenClientBuilder,
+    server_pin: &str,
+    root_pin: Option<&str>,
+    anchors: Arc<dyn AnchorStore>,
+) -> WarrenClientBuilder {
+    builder
+        .trust_anchors(&TrustAnchors::from_pins(&[server_pin], root_pin.as_slice()))
+        .anchor_store(anchors)
 }
 
 /// The control-plane HTTP transport warrend's client egresses through.
@@ -135,7 +124,14 @@ const HELP: &str = "\
 warrend - Warren SDK desktop system-VPN daemon (Mode B)
 
 USAGE:
-    warrend [SOCKET_PATH]    run the daemon (default /var/run/warrend/warrend.sock)
+    warrend [SOCKET_PATH [STATE_DIR]]
+                             run the daemon (default socket
+                             /var/run/warrend/warrend.sock); its clients keep
+                             their anchors in STATE_DIR (default
+                             /var/lib/warrend on Linux, /Library/Application
+                             Support/Warren on macOS), private to the daemon's
+                             account (mode 0700) under directories no other
+                             account can write, or the daemon refuses to start
     warrend revert           tear down any Warren network block left behind
                              (kill-switch firewall rules, lockdown block, DNS
                              override) WITHOUT needing a running daemon.
@@ -277,14 +273,26 @@ fn main() -> Result<()> {
     // the same modes whatever umask the launcher had.
     // SAFETY: umask only swaps this process's file-creation mask.
     unsafe { libc::umask(0o022) };
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    match first.as_ref().and_then(|arg| arg.to_str()) {
         Some("--help" | "-h" | "help") => {
             print!("{HELP}");
             Ok(())
         }
         Some("revert") => run_revert(),
-        _ => run_daemon(arg.unwrap_or_else(|| DEFAULT_SOCKET.to_owned())),
+        _ => {
+            let socket_path = first.map_or_else(|| PathBuf::from(DEFAULT_SOCKET), PathBuf::from);
+            let state_path = args.next().map_or_else(
+                || PathBuf::from(state_dir::DEFAULT_STATE_DIR),
+                PathBuf::from,
+            );
+            anyhow::ensure!(
+                args.next().is_none(),
+                "too many arguments; see `warrend --help`"
+            );
+            run_daemon(socket_path, state_path)
+        }
     }
 }
 
@@ -312,8 +320,8 @@ fn run_revert() -> Result<()> {
 }
 
 #[tokio::main]
-async fn run_daemon(socket_path: String) -> Result<()> {
-    let socket = ControlSocket::claim(Path::new(&socket_path), unsafe { libc::geteuid() })?;
+async fn run_daemon(socket_path: PathBuf, state_path: PathBuf) -> Result<()> {
+    let socket = ControlSocket::claim(&socket_path, unsafe { libc::geteuid() })?;
 
     // A dead predecessor's leftovers: report the held block (fail-closed, only
     // a user intent clears it) and reconcile the DNS override now, so the next
@@ -337,6 +345,13 @@ async fn run_daemon(socket_path: String) -> Result<()> {
         }
         Err(error) => eprintln!("warrend: startup reconcile failed (continuing): {error}"),
     }
+
+    // The anchors every client of this daemon follows, and the `/v3` routes
+    // they verified a document from, kept across restarts. A directory that
+    // cannot hold them stops the daemon here, after the reconcile above has
+    // repaired a predecessor's DNS and before the socket takes any client
+    // that would read a document under a store that forgets them.
+    let anchors = state_dir::claim_anchor_store(&state_path, unsafe { libc::geteuid() })?;
 
     let listener = socket.bind((env_id("SUDO_UID"), env_id("SUDO_GID")))?;
     eprintln!("warrend listening on {}", socket.path().display());
@@ -417,10 +432,18 @@ async fn run_daemon(socket_path: String) -> Result<()> {
         let lockdown = Arc::clone(&lockdown);
         let socket = Arc::clone(&socket);
         let runner = Arc::clone(&runner);
+        let anchors = Arc::clone(&anchors);
         tokio::spawn(async move {
             let revocation = RevocationWatch::engine();
-            if let Err(error) =
-                serve_connection(&mut stream, &tunnel, &runner, &lockdown, &revocation).await
+            if let Err(error) = serve_connection(
+                &mut stream,
+                &tunnel,
+                &runner,
+                &lockdown,
+                &revocation,
+                &anchors,
+            )
+            .await
             {
                 eprintln!("warrend: connection ended: {error}");
             }
@@ -529,7 +552,6 @@ async fn shutdown_signal() {
 /// Per-connection state: the configured engine client, and the device file it
 /// registers from. The tunnel itself lives in the shared slot so signals and
 /// connection close can both act on it.
-#[derive(Default)]
 struct Session {
     /// Shared with a pinned session, which reads the signed exit list
     /// through it for its whole life.
@@ -540,9 +562,23 @@ struct Session {
     /// Tells the app what the session's supervisor does; replaced by each
     /// connect, stopped by a disconnect.
     relay: Option<tokio::task::JoinHandle<()>>,
+    /// The daemon's anchor store, which every client configured here keeps
+    /// its anchors in.
+    anchors: Arc<dyn AnchorStore>,
 }
 
 impl Session {
+    /// A session with no client yet, whose clients keep their anchors in
+    /// `anchors`.
+    fn new(anchors: Arc<dyn AnchorStore>) -> Self {
+        Self {
+            client: None,
+            device: None,
+            relay: None,
+            anchors,
+        }
+    }
+
     /// Stops telling the app about the session that is about to end.
     fn stop_relay(&mut self) {
         if let Some(relay) = self.relay.take() {
@@ -596,6 +632,7 @@ async fn serve_connection(
     runner: &Arc<dyn CmdRunner>,
     lockdown: &Arc<AtomicBool>,
     revocation: &RevocationWatch,
+    anchors: &Arc<dyn AnchorStore>,
 ) -> Result<()> {
     let (mut reader, mut writer) = stream.split();
     // Frames are read in their own loop and handed over a channel, because a
@@ -613,7 +650,7 @@ async fn serve_connection(
     // What the session's supervisor tells the app, between requests.
     let (events_tx, mut events) = tokio::sync::mpsc::channel::<Event>(16);
     let serve_loop = async {
-        let mut session = Session::default();
+        let mut session = Session::new(Arc::clone(anchors));
         let mut tick = tokio::time::interval(revocation.every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut revocation_told = false;
@@ -867,19 +904,14 @@ async fn handle(
             mnemonic.zeroize();
             let identity =
                 identity_result.map_err(|_| Event::error("identity", "invalid mnemonic"))?;
-            let channel = channel_environment(&server_pubkey_pin, multihop_root_pin.as_deref());
-            let mut builder = daemon_admission(WarrenClient::builder())
-                .identity(identity)
-                .api_base(api_base)
-                .server_pubkey_pin(server_pubkey_pin);
-            if let Some(root) = multihop_root_pin {
-                builder = builder.multihop_root_pubkey_pin(root);
-            }
-            if let Some(followed) = channel
-                .and_then(|environment| FollowedAnchors::shipped(environment, daemon_anchors()))
-            {
-                builder = builder.followed_anchors(followed);
-            }
+            let mut builder = follow_channel(
+                daemon_admission(WarrenClient::builder())
+                    .identity(identity)
+                    .api_base(api_base),
+                &server_pubkey_pin,
+                multihop_root_pin.as_deref(),
+                Arc::clone(&session.anchors),
+            );
             if request_ipv6 {
                 builder = builder.request_ipv6();
             }
@@ -1259,15 +1291,41 @@ mod tests {
         Arc<RecordingRunner>,
         tokio::task::JoinHandle<Result<()>>,
     ) {
+        spawn_serve_over(lockdown_preset, revocation, memory_anchors())
+    }
+
+    /// [`spawn_serve_watching`] over the daemon's anchor store `anchors`.
+    fn spawn_serve_over(
+        lockdown_preset: bool,
+        revocation: RevocationWatch,
+        anchors: Arc<dyn AnchorStore>,
+    ) -> (
+        UnixStream,
+        Arc<RecordingRunner>,
+        tokio::task::JoinHandle<Result<()>>,
+    ) {
         let (mut daemon_end, client_end) = UnixStream::pair().expect("socketpair");
         let tunnel: SharedTunnel = Arc::new(Mutex::new(None));
         let recording = Arc::new(RecordingRunner::default());
         let runner: Arc<dyn CmdRunner> = recording.clone();
         let lockdown = Arc::new(AtomicBool::new(lockdown_preset));
         let serve = tokio::spawn(async move {
-            serve_connection(&mut daemon_end, &tunnel, &runner, &lockdown, &revocation).await
+            serve_connection(
+                &mut daemon_end,
+                &tunnel,
+                &runner,
+                &lockdown,
+                &revocation,
+                &anchors,
+            )
+            .await
         });
         (client_end, recording, serve)
+    }
+
+    /// An anchor store in memory, for a test that reads no `/v3` document.
+    fn memory_anchors() -> Arc<dyn AnchorStore> {
+        Arc::new(warren_sdk::InMemoryAnchorStore::default())
     }
 
     /// True when `calls` contains a firewall BLOCK-INSTALL invocation for this
@@ -1351,7 +1409,7 @@ mod tests {
         let request: Request =
             serde_json::from_slice(&configure_frame(Some(("1.2.0", &id, "quiet otter"))))
                 .expect("configure");
-        let mut session = Session::default();
+        let mut session = Session::new(memory_anchors());
 
         let answer = handle(
             &mut session,
@@ -1372,7 +1430,7 @@ mod tests {
     #[tokio::test]
     async fn a_configure_without_a_device_registers_none() {
         let request: Request = serde_json::from_slice(&configure_frame(None)).expect("configure");
-        let mut session = Session::default();
+        let mut session = Session::new(memory_anchors());
 
         let answer = handle(
             &mut session,
@@ -1402,7 +1460,7 @@ mod tests {
             frame["multihopRootPin"] = root.into();
         }
         let request: Request = serde_json::from_value(frame).expect("configure");
-        let mut session = Session::default();
+        let mut session = Session::new(memory_anchors());
 
         let answer = handle(
             &mut session,
@@ -1419,49 +1477,95 @@ mod tests {
         client.api().followed_anchors().is_some()
     }
 
+    /// The daemon reads its channel from the app's pins by the SDK's rule
+    /// (`TrustAnchors::from_pins`, tested there): the anchors of the
+    /// environment both pins name, none for a server key or a root of no
+    /// environment.
     #[tokio::test]
-    async fn a_configure_pinning_its_channel_key_follows_that_channel() {
+    async fn a_configure_follows_the_channel_its_pins_name() {
         use warren_sdk::product::Environment;
         let server = Environment::Beta.server_pubkeys_hex().expect("beta")[0];
         let root = Environment::Beta.multihop_root_pubkeys_hex().expect("beta")[0];
-
-        assert!(follows_anchors(server, None).await);
-        assert!(follows_anchors(server, Some(root)).await);
-    }
-
-    #[tokio::test]
-    async fn a_configure_pinning_a_key_of_no_environment_follows_no_anchor() {
-        use warren_sdk::product::Environment;
-        let server = Environment::Beta.server_pubkeys_hex().expect("beta")[0];
         let foreign = "ab".repeat(32);
 
-        assert!(!follows_anchors(&foreign, None).await);
+        assert!(follows_anchors(server, None).await, "the beta server key");
+        assert!(
+            follows_anchors(server, Some(root)).await,
+            "and the beta root"
+        );
+        assert!(
+            !follows_anchors(&foreign, None).await,
+            "a key of no environment"
+        );
         assert!(
             !follows_anchors(server, Some(&foreign)).await,
             "a stack whose root is overridden signs with no anchor of this build"
         );
-        assert!(
-            follows_anchors(server, Some("  ")).await,
-            "a blank root is no root"
-        );
+    }
+
+    /// The scope beta's `/v3` marks are kept under: its server anchor.
+    fn beta_scope() -> String {
+        use warren_sdk::product::{Anchor, Environment};
+        Environment::Beta
+            .anchor_table(Anchor::ServerKey)
+            .expect("beta")
+            .subject()
+    }
+
+    /// A configure frame pinning beta's server key.
+    fn beta_configure_frame() -> Vec<u8> {
+        use warren_sdk::product::Environment;
+        let mut frame: serde_json::Value =
+            serde_json::from_slice(&configure_frame(None)).expect("json");
+        frame["serverPubkeyPin"] = Environment::Beta.server_pubkeys_hex().expect("beta")[0].into();
+        serde_json::to_vec(&frame).expect("json")
+    }
+
+    /// An anchor store that records the scopes whose marks were read.
+    #[derive(Default)]
+    struct ReadScopes {
+        store: warren_sdk::InMemoryAnchorStore,
+        read: Mutex<Vec<String>>,
+    }
+
+    impl AnchorStore for ReadScopes {
+        fn load(&self, subject: &str) -> Option<warren_sdk::product::AnchorSuccessionChain> {
+            self.store.load(subject)
+        }
+        fn store(&self, reached: &warren_sdk::product::AnchorSuccessionChain) {
+            self.store.store(reached);
+        }
+        fn load_seen(&self, scope: &str) -> Vec<String> {
+            self.read.lock().unwrap().push(scope.to_owned());
+            self.store.load_seen(scope)
+        }
+        fn store_seen(&self, scope: &str, routes: &[String]) {
+            self.store.store_seen(scope, routes);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_configures_its_clients_on_the_daemons_anchor_store() {
+        let anchors = Arc::new(ReadScopes::default());
+        let (mut client, _runner, _serve) =
+            spawn_serve_over(false, RevocationWatch::engine(), anchors.clone());
+
+        send_frame(&mut client, &beta_configure_frame()).await;
+        // Answered once the configure before it was handled.
+        send_frame(&mut client, br#"{"type":"disconnect"}"#).await;
+        read_event(&mut client).await;
+
+        assert_eq!(*anchors.read.lock().unwrap(), vec![beta_scope()]);
     }
 
     #[tokio::test]
     async fn a_route_marked_before_a_connect_stays_marked_for_the_next_one() {
-        use warren_sdk::product::{Anchor, Environment};
-        let server = Environment::Beta.server_pubkeys_hex().expect("beta")[0];
-        let scope = Environment::Beta
-            .anchor_table(Anchor::ServerKey)
-            .expect("beta")
-            .subject();
         // A route a client of an earlier connect verified a document from.
-        daemon_anchors().store_seen(&scope, &["/v3/tokens/keys".to_owned()]);
+        let anchors = memory_anchors();
+        anchors.store_seen(&beta_scope(), &["/v3/tokens/keys".to_owned()]);
 
-        let mut frame: serde_json::Value =
-            serde_json::from_slice(&configure_frame(None)).expect("json");
-        frame["serverPubkeyPin"] = server.into();
-        let request: Request = serde_json::from_value(frame).expect("configure");
-        let mut session = Session::default();
+        let request: Request = serde_json::from_slice(&beta_configure_frame()).expect("configure");
+        let mut session = Session::new(anchors);
         let answer = handle(
             &mut session,
             &Arc::new(Mutex::new(None)),
@@ -1484,7 +1588,7 @@ mod tests {
             serde_json::from_slice(&configure_frame(None)).expect("json");
         frame["appVersion"] = "1.2.0".into();
         let request: Request = serde_json::from_value(frame).expect("configure");
-        let mut session = Session::default();
+        let mut session = Session::new(memory_anchors());
 
         let answer = handle(
             &mut session,
@@ -2435,5 +2539,208 @@ mod error_mapping_tests {
         let json = serde_json::to_value(&event).expect("event json");
         assert_eq!(json["kind"], "tunnel");
         assert!(json.get("fatalCause").is_none(), "{json}");
+    }
+}
+
+/// The daemon's `/v3` marks across a restart: what a client of one daemon
+/// verified, a client of the next one, over the same state directory, still
+/// refuses to read from a legacy route.
+#[cfg(test)]
+mod restart_tests {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use warren_contract::product::{Anchor, Environment};
+    use warren_contract::v3_read::FollowedAnchor;
+    use warren_discovery_core::suite_types::{
+        AnchorKey, HolderSeed, KeyClass, KeyPurpose, PolicyRow, SigAlg, SigPolicy, SigningKey,
+        TrustAnchor,
+    };
+    use warren_discovery_core::{sign_relay_list_v3, RelayListV3};
+    use warren_sdk::api::{
+        ClientError, FollowedAnchors, HttpRequest, HttpResponse, HttpTransport, TransportError,
+    };
+    use warren_sdk::identity::WarrenIdentity;
+    use warren_sdk::{AnchorStore, SdkError, WarrenClient, WarrenClientBuilder};
+
+    use super::{daemon_admission, follow_channel, state_dir};
+
+    const BASE: &str = "https://api.example.test";
+
+    /// Answers each path from a table, `404` for any other, and records every
+    /// path asked.
+    #[derive(Clone, Default)]
+    struct Routes {
+        answers: Arc<Mutex<HashMap<String, (u16, String)>>>,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Routes {
+        fn serve(&self, path: &str, status: u16, body: impl Into<String>) {
+            self.answers
+                .lock()
+                .unwrap()
+                .insert(path.to_owned(), (status, body.into()));
+        }
+
+        fn asked(&self, path: &str) -> bool {
+            self.asked.lock().unwrap().iter().any(|p| p == path)
+        }
+    }
+
+    impl HttpTransport for Routes {
+        async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let path = request
+                .url
+                .strip_prefix(BASE)
+                .unwrap_or(&request.url)
+                .to_owned();
+            self.asked.lock().unwrap().push(path.clone());
+            let (status, body) = self
+                .answers
+                .lock()
+                .unwrap()
+                .get(&path)
+                .cloned()
+                .unwrap_or((404, "not found".to_owned()));
+            Ok(HttpResponse::new(status, body.into_bytes()))
+        }
+    }
+
+    fn key() -> SigningKey {
+        SigningKey::derive(
+            &HolderSeed::from_bytes([1; 32]),
+            KeyClass::new("server").unwrap(),
+            SigAlg::ANCHOR,
+            KeyPurpose::Objects,
+        )
+        .unwrap()
+    }
+
+    fn row() -> PolicyRow {
+        PolicyRow::new(
+            SigPolicy::Hybrid,
+            vec![SigAlg::ANCHOR],
+            vec![SigAlg::ANCHOR],
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    /// Beta's server anchor held at `key`, under beta's subject, so its
+    /// marks are kept in beta's scope: a test cannot sign under the keys
+    /// beta ships. Held to the composite alone: a shipped row adds a
+    /// hash-based key, far too slow to sign in a debug test, and the marks
+    /// are kept the same way.
+    fn beta_anchor_at(key: &SigningKey) -> FollowedAnchor {
+        let subject = Environment::Beta
+            .anchor_table(Anchor::ServerKey)
+            .expect("beta")
+            .subject();
+        FollowedAnchor::new(
+            TrustAnchor::new(
+                subject.into_bytes(),
+                1,
+                vec![AnchorKey {
+                    key: key.public_key().clone(),
+                    purpose: KeyPurpose::Objects,
+                }],
+            ),
+            row(),
+            row(),
+        )
+    }
+
+    /// A fresh `/v3` relay list signed by `signer`.
+    fn relay_list(signer: &SigningKey) -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let list = RelayListV3 {
+            nodes: Vec::new(),
+            generation: 7,
+            signed_at: now - 60,
+            expires_at: now + 3600,
+        };
+        serde_json::to_string(&sign_relay_list_v3(&list, &[signer]).unwrap()).unwrap()
+    }
+
+    /// A client the daemon configures for an app pinning beta's server key,
+    /// its anchors kept in `anchors`.
+    fn beta_client(anchors: Arc<dyn AnchorStore>) -> WarrenClientBuilder {
+        follow_channel(
+            daemon_admission(WarrenClient::builder())
+                .identity(WarrenIdentity::from_seed(&[0x5a; 32]))
+                .api_base(BASE),
+            Environment::Beta.server_pubkeys_hex().expect("beta")[0],
+            None,
+            anchors,
+        )
+    }
+
+    /// The anchor store a daemon started over `dir` gives its clients.
+    fn daemon_started_over(dir: &std::path::Path) -> Arc<dyn AnchorStore> {
+        // SAFETY: geteuid has no preconditions.
+        let euid = unsafe { libc::geteuid() };
+        match state_dir::claim_anchor_store(dir, euid) {
+            Ok(anchors) => anchors,
+            Err(error) => panic!("the daemon refused its state directory: {error:#}"),
+        }
+    }
+
+    /// A fresh private directory for one test, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_route_marked_before_a_daemon_restart_still_refuses_its_404_after_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch =
+            Scratch(std::env::temp_dir().join(format!("warrend-restart-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&scratch.0);
+        std::fs::create_dir(&scratch.0).expect("scratch dir");
+        std::fs::set_permissions(&scratch.0, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod");
+        let dir = scratch.0.join("state");
+        let (routes, server) = (Routes::default(), key());
+
+        // A client of the first daemon verifies the `/v3` list.
+        routes.serve("/v3/exits", 200, relay_list(&server));
+        {
+            let anchors = daemon_started_over(&dir);
+            let followed = FollowedAnchors::new(beta_anchor_at(&server), None, anchors.clone());
+            beta_client(anchors)
+                .followed_anchors(followed)
+                .build_with_transport(routes.clone())
+                .expect("build")
+                .fetch_exits()
+                .await
+                .expect("the /v3 list");
+        }
+
+        // The daemon restarts; the route now answers 404.
+        routes.serve("/v3/exits", 404, "not found");
+        let restarted = beta_client(daemon_started_over(&dir))
+            .build_with_transport(routes.clone())
+            .expect("build")
+            .fetch_exits()
+            .await;
+
+        assert!(
+            matches!(
+                restarted,
+                Err(SdkError::Api(ClientError::DocumentWithdrawn { .. }))
+            ),
+            "{:?}",
+            restarted.err()
+        );
+        assert!(!routes.asked("/v2/exits"), "the legacy route was read");
     }
 }
