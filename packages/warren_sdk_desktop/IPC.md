@@ -55,7 +55,8 @@ link, belongs to another account, opens to group or others, cannot hold the
 store, or sits under a directory another account can rearrange (one not owned
 by root or the daemon's account, or writable by group or others without the
 sticky bit): another account able to rewrite or swap it could clear those
-marks.
+marks. A marks file that does not parse also stops the daemon, which names it
+and leaves it as it is, rather than starting with no mark.
 
 ## Messages
 

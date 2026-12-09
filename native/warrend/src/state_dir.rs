@@ -45,6 +45,10 @@ pub const DEFAULT_STATE_DIR: &str = "/var/lib/warrend";
 /// bridge and the engine's own FFI use in theirs.
 pub const ANCHORS_FILE: &str = "anchors";
 
+/// The file beside [`ANCHORS_FILE`] that keeps the `/v3` routes the clients
+/// verified a document from, the name the SDK's store gives it.
+pub const MARKS_FILE: &str = "anchors.v3-seen";
+
 /// Opens the anchor store in `dir`, creating `dir` with mode 0700 when it is
 /// missing, for a daemon running as `euid`.
 ///
@@ -52,8 +56,9 @@ pub const ANCHORS_FILE: &str = "anchors";
 ///
 /// A directory above `dir` another account can rearrange; `dir` cannot be
 /// created or opened, is a link, is not [private](state_dir_is_private) to
-/// `euid`, or does not hold the store (an anchor file it cannot read, a
-/// directory that takes no file). The daemon then refuses to start: started
+/// `euid`, or does not hold the store (an anchor or marks file it cannot
+/// read, a marks file ([`MARKS_FILE`]) that does not parse, named in the
+/// error, a directory that takes no file). The daemon then refuses to start: started
 /// on a store in memory, it would forget its marks at its next restart.
 pub fn claim_anchor_store(dir: &Path, euid: u32) -> Result<Arc<dyn AnchorStore>> {
     let dir = &held_path(dir, euid)?;
@@ -72,11 +77,24 @@ pub fn claim_anchor_store(dir: &Path, euid: u32) -> Result<Arc<dyn AnchorStore>>
          no other account can open (mode 0700)",
         dir.display()
     );
-    let store = FileAnchorStore::new(dir.join(ANCHORS_FILE)).with_context(|| {
-        format!(
-            "the state directory {} cannot hold the anchor store",
-            dir.display()
-        )
+    let store = FileAnchorStore::new(dir.join(ANCHORS_FILE)).map_err(|error| {
+        // The store refuses a marks file it cannot parse rather than start
+        // with no mark, and leaves it as it is: name it, so the operator
+        // knows which file holds the daemon back.
+        let context = if error.kind() == io::ErrorKind::InvalidData {
+            format!(
+                "the /v3 marks file {} does not parse; it is left as it is and the daemon \
+                 refuses to start without the marks it held (`warrend revert` restores the \
+                 network without a daemon)",
+                dir.join(MARKS_FILE).display()
+            )
+        } else {
+            format!(
+                "the state directory {} cannot hold the anchor store",
+                dir.display()
+            )
+        };
+        anyhow::Error::new(error).context(context)
     })?;
     Ok(Arc::new(store))
 }
@@ -266,6 +284,36 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
         std::fs::create_dir(dir.join(ANCHORS_FILE)).expect("a directory in the file's place");
 
-        assert!(claim_anchor_store(&dir, euid()).is_err());
+        let Err(error) = claim_anchor_store(&dir, euid()) else {
+            panic!("an unreadable anchor file was taken for no chain");
+        };
+        let message = format!("{error:#}");
+        assert!(
+            !message.contains(MARKS_FILE),
+            "only a marks file that does not parse is named: {message}"
+        );
+    }
+
+    #[test]
+    fn a_state_directory_whose_marks_file_does_not_parse_is_refused_naming_it() {
+        let scratch = Scratch::new("marks");
+        let dir = scratch.0.join("state");
+        std::fs::create_dir(&dir).expect("state dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let marks = dir.join(MARKS_FILE);
+        std::fs::write(&marks, "not the marks").expect("a damaged marks file");
+
+        let Err(error) = claim_anchor_store(&dir, euid()) else {
+            panic!("a damaged marks file was taken for no marks");
+        };
+
+        let message = format!("{error:#}");
+        assert!(message.contains(MARKS_FILE), "{message}");
+        assert!(message.contains("does not parse"), "{message}");
+        assert_eq!(
+            std::fs::read_to_string(&marks).expect("still there"),
+            "not the marks",
+            "the damaged file is left as it is"
+        );
     }
 }
