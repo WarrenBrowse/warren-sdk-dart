@@ -171,7 +171,25 @@ pub enum Event {
         /// The engine's definitive verdict: no redial and no other exit helps.
         #[serde(rename = "fatalCause", skip_serializing_if = "Option::is_none")]
         fatal_cause: Option<WireFatalCause>,
+        /// A `/v3` signed document refused under the anchors the client
+        /// follows: the client kept what it held and read no legacy route.
+        #[serde(rename = "signedDocument", skip_serializing_if = "Option::is_none")]
+        signed_document: Option<WireSignedDocument>,
     },
+}
+
+/// Why a `/v3` signed document was refused, spelled as the Dart side reads
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireSignedDocument {
+    /// The followed anchors refuse the document the route answered, also
+    /// once they followed their succession chain.
+    Refused,
+    /// The route answered `404` after this client verified a document from
+    /// it: only a party able to break the transport does that once the API
+    /// served `/v3`.
+    Withdrawn,
 }
 
 /// A clock refusal, as the Dart `WarrenClockSkewError` reads it.
@@ -268,6 +286,7 @@ impl Event {
             message: message.into(),
             clock_skew: None,
             fatal_cause: None,
+            signed_document: None,
         }
     }
 }

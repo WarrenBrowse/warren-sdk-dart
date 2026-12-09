@@ -512,6 +512,7 @@ impl WarrenSessionFrb {
             device: None,
             fatal: None,
             pin_state: None,
+            signed_document: None,
         })?;
         let guard = self.handle.lock().expect("session mutex poisoned");
         let handle = guard.as_ref().ok_or(WarrenFfiError {
@@ -522,6 +523,7 @@ impl WarrenSessionFrb {
             device: None,
             fatal: None,
             pin_state: None,
+            signed_document: None,
         })?;
         let config = PortFollowConfig {
             policy: policy.to_engine(),

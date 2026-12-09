@@ -2713,6 +2713,19 @@ impl SseDecode for Option<crate::api::datapath::PinStateDto> {
     }
 }
 
+impl SseDecode for Option<crate::api::error::SignedDocumentRefusalDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::error::SignedDocumentRefusalDto>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2821,6 +2834,18 @@ impl SseDecode for crate::api::datapath::PortFollowPolicyDto {
             1 => crate::api::datapath::PortFollowPolicyDto::KeepPortOrStay,
             2 => crate::api::datapath::PortFollowPolicyDto::Disabled,
             _ => unreachable!("Invalid variant for PortFollowPolicyDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::error::SignedDocumentRefusalDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::error::SignedDocumentRefusalDto::Refused,
+            1 => crate::api::error::SignedDocumentRefusalDto::Withdrawn,
+            _ => unreachable!("Invalid variant for SignedDocumentRefusalDto: {}", inner),
         };
     }
 }
@@ -2937,6 +2962,8 @@ impl SseDecode for crate::api::error::WarrenFfiError {
             <Option<crate::api::datapath::WarrenFatalCauseDto>>::sse_decode(deserializer);
         let mut var_pinState =
             <Option<crate::api::datapath::PinStateDto>>::sse_decode(deserializer);
+        let mut var_signedDocument =
+            <Option<crate::api::error::SignedDocumentRefusalDto>>::sse_decode(deserializer);
         return crate::api::error::WarrenFfiError {
             kind: var_kind,
             message: var_message,
@@ -2945,6 +2972,7 @@ impl SseDecode for crate::api::error::WarrenFfiError {
             device: var_device,
             fatal: var_fatal,
             pin_state: var_pinState,
+            signed_document: var_signedDocument,
         };
     }
 }
@@ -3645,6 +3673,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::datapath::PortFollowPolicyDto
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::error::SignedDocumentRefusalDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Refused => 0.into_dart(),
+            Self::Withdrawn => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::error::SignedDocumentRefusalDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::error::SignedDocumentRefusalDto>
+    for crate::api::error::SignedDocumentRefusalDto
+{
+    fn into_into_dart(self) -> crate::api::error::SignedDocumentRefusalDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::identity::SignedRequest {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3753,6 +3802,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::error::WarrenFfiError {
             self.device.into_into_dart().into_dart(),
             self.fatal.into_into_dart().into_dart(),
             self.pin_state.into_into_dart().into_dart(),
+            self.signed_document.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4227,6 +4277,16 @@ impl SseEncode for Option<crate::api::datapath::PinStateDto> {
     }
 }
 
+impl SseEncode for Option<crate::api::error::SignedDocumentRefusalDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::error::SignedDocumentRefusalDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4331,6 +4391,22 @@ impl SseEncode for crate::api::datapath::PortFollowPolicyDto {
                 crate::api::datapath::PortFollowPolicyDto::FollowBestEffort => 0,
                 crate::api::datapath::PortFollowPolicyDto::KeepPortOrStay => 1,
                 crate::api::datapath::PortFollowPolicyDto::Disabled => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::error::SignedDocumentRefusalDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::error::SignedDocumentRefusalDto::Refused => 0,
+                crate::api::error::SignedDocumentRefusalDto::Withdrawn => 1,
                 _ => {
                     unimplemented!("");
                 }
@@ -4448,6 +4524,10 @@ impl SseEncode for crate::api::error::WarrenFfiError {
         <Option<crate::api::error::DeviceRefusalDto>>::sse_encode(self.device, serializer);
         <Option<crate::api::datapath::WarrenFatalCauseDto>>::sse_encode(self.fatal, serializer);
         <Option<crate::api::datapath::PinStateDto>>::sse_encode(self.pin_state, serializer);
+        <Option<crate::api::error::SignedDocumentRefusalDto>>::sse_encode(
+            self.signed_document,
+            serializer,
+        );
     }
 }
 

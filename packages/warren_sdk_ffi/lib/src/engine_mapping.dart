@@ -25,7 +25,9 @@ final BigInt _softDrainSentinel = (BigInt.one << 64) - BigInt.one;
 /// The bridge carries a category plus an already-redacted message; this turns
 /// it into the matching subtype with a stable, machine-readable code. A ban
 /// refusal becomes a [WarrenAccountBannedError], a clock refusal a
-/// [WarrenClockSkewError], and a device registry refusal its own device error.
+/// [WarrenClockSkewError], a device registry refusal its own device error,
+/// and a refused `/v3` signed document a [WarrenDocumentRefusedError] or a
+/// [WarrenDocumentWithdrawnError].
 WarrenError mapEngineError(WarrenFfiError error) =>
     switch ((error.fatal, error.pinState)) {
       (final WarrenFatalCauseDto fatal, _) => WarrenConnectRefusedError(
@@ -53,7 +55,16 @@ WarrenError _mapUntypedDevice(WarrenFfiError error) =>
         ),
       (null, final ClockSkewDto skew) =>
         WarrenClockSkewError(offsetSecs: skew.offsetSecs?.toInt()),
-      (null, null) => warrenErrorOfKind(
+      (null, null) => _mapSignedDocument(error),
+    };
+
+WarrenError _mapSignedDocument(WarrenFfiError error) =>
+    switch (error.signedDocument) {
+      SignedDocumentRefusalDto.refused =>
+        WarrenDocumentRefusedError(message: error.message),
+      SignedDocumentRefusalDto.withdrawn =>
+        WarrenDocumentWithdrawnError(message: error.message),
+      null => warrenErrorOfKind(
           error.kind.name,
           code: '${error.kind.name}/engine',
           message: error.message,

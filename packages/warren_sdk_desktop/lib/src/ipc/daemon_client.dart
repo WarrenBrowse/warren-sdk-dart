@@ -119,10 +119,15 @@ ConnectionState _toConnectionState(DaemonConnectionState state) =>
       DaemonConnectionState.failed => connectionFailed(null),
     };
 
-WarrenError _toError(ErrorEvent event) => switch (event.clockSkew) {
-      final DaemonClockSkew skew =>
+WarrenError _toError(ErrorEvent event) =>
+    switch ((event.clockSkew, event.signedDocument)) {
+      (final DaemonClockSkew skew, _) =>
         WarrenClockSkewError(offsetSecs: skew.offsetSecs),
-      null => warrenErrorOfKind(
+      (null, DaemonSignedDocument.refused) =>
+        WarrenDocumentRefusedError(message: event.message),
+      (null, DaemonSignedDocument.withdrawn) =>
+        WarrenDocumentWithdrawnError(message: event.message),
+      (null, null) => warrenErrorOfKind(
           event.kind,
           code: '${event.kind}/daemon',
           message: event.message,

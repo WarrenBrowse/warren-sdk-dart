@@ -13,9 +13,11 @@ use warren_sdk::api::{ClientError, DeviceId};
 use warren_sdk::discovery::{Relay, VerifiedExit};
 use warren_sdk::identity::WarrenIdentity;
 use warren_sdk::net::ProxyConfig;
+use warren_sdk::product::{Environment, UnprovisionedAnchor};
 use warren_sdk::{
-    Circuit, DefaultClient, FileGenerationStore, FileServerKeyStore, FirstSessionError, SdkError,
-    WarrenClient, WarrenClientBuilder,
+    AnchorStore, Circuit, DefaultClient, FileAnchorStore, FileGenerationStore, FileServerKeyStore,
+    FirstSessionError, FollowedAnchors, InMemoryAnchorStore, SdkError, WarrenClient,
+    WarrenClientBuilder,
 };
 use zeroize::Zeroize;
 
@@ -24,13 +26,20 @@ use crate::api::datapath::{
 };
 use crate::api::device::{device_list_to_dto, device_platform_for, DeviceListDto};
 use crate::api::error::{
-    BanRefusalDto, ClockSkewDto, DeviceRefusalDto, WarrenErrorKind, WarrenFfiError,
+    BanRefusalDto, ClockSkewDto, DeviceRefusalDto, SignedDocumentRefusalDto, WarrenErrorKind,
+    WarrenFfiError,
 };
 
 /// The file in the client's state directory that keeps this install's device
 /// identity, the name the engine's own FFI uses, so an app moving between the
 /// two bindings keeps one device.
 const DEVICE_FILE: &str = "device";
+
+/// The file in the client's state directory that keeps the succession
+/// statements its anchors were followed along, with the `/v3` routes it
+/// verified a document from beside it (`anchors.v3-seen`): the name
+/// warren-bolthole gives the same store.
+const ANCHORS_FILE: &str = "anchors";
 
 fn err(kind: WarrenErrorKind, message: impl Into<String>) -> WarrenFfiError {
     WarrenFfiError {
@@ -41,6 +50,7 @@ fn err(kind: WarrenErrorKind, message: impl Into<String>) -> WarrenFfiError {
         device: None,
         fatal: None,
         pin_state: None,
+        signed_document: None,
     }
 }
 
@@ -132,6 +142,7 @@ impl WarrenClientFrb {
         let identity =
             identity_result.map_err(|_| err(WarrenErrorKind::Identity, "invalid mnemonic"))?;
         let address = identity.address();
+        let channel = channel_environment(&server_pubkey_pin, multihop_root_pin.as_deref());
 
         let mut builder = bridge_admission(WarrenClient::builder())
             .identity(identity)
@@ -156,30 +167,11 @@ impl WarrenClientFrb {
         }
         let state_dir = state_dir.map(std::path::PathBuf::from);
         if let Some(dir) = state_dir.as_deref() {
-            // Persist the anti-rollback floors and the TOFU server pin across
-            // restarts, so a downgraded relay/multihop list or a swapped server
-            // key cannot slip past on the next launch. Mirrors the engine FFI's
-            // `with_persistence`; the filenames must match for state continuity.
-            let io_err = |_| {
-                err(
-                    WarrenErrorKind::Api,
-                    "persistence state directory is not usable",
-                )
-            };
-            std::fs::create_dir_all(dir).map_err(io_err)?;
-            let relay_gen =
-                FileGenerationStore::new(dir.join("relay_generation")).map_err(io_err)?;
-            let mh_gen =
-                FileGenerationStore::new(dir.join("multihop_generation")).map_err(io_err)?;
-            let key_store = FileServerKeyStore::new(dir.join("server_key")).map_err(io_err)?;
-            builder = builder
-                .generation_store(Arc::new(relay_gen))
-                .multihop_generation_store(Arc::new(mh_gen))
-                .server_key_store(Arc::new(key_store))
-                // A restarted app leads with its predecessor's token serial, so
-                // the exit hands back its inner address and forwarded ports.
-                .token_rotation(warren_sdk::kept_token_rotation(&dir.join("token_rotation")));
+            builder = keep_state(builder, dir)?;
         }
+        builder = follow_anchors(builder, state_dir.as_deref(), |store| {
+            channel.and_then(|environment| FollowedAnchors::shipped(environment, store))
+        })?;
         let mut device_name = None;
         if let Some(app_version) = app_version {
             let dir = state_dir.as_deref().ok_or_else(|| {
@@ -534,13 +526,99 @@ fn map_client_error(error: ClientError) -> WarrenFfiError {
         ClientError::AccountClosed => Some(WarrenFatalCauseDto::AccountClosed),
         _ => None,
     };
+    // A refused `/v3` document is a verification verdict on what the API
+    // served, as a bad relay-list signature is, never a failed call.
+    let signed_document = match &error {
+        ClientError::DocumentRefused { .. } => Some(SignedDocumentRefusalDto::Refused),
+        ClientError::DocumentWithdrawn { .. } => Some(SignedDocumentRefusalDto::Withdrawn),
+        _ => None,
+    };
+    let kind = match signed_document {
+        Some(_) => WarrenErrorKind::Discovery,
+        None => WarrenErrorKind::Api,
+    };
     WarrenFfiError {
         ban,
         clock_skew,
         device,
         fatal,
-        ..err(WarrenErrorKind::Api, error.to_string())
+        signed_document,
+        ..err(kind, error.to_string())
     }
+}
+
+/// Keeps the client's state in `dir` across restarts: the anti-rollback
+/// floors and the first-use server pin, so a downgraded relay or multi-hop
+/// list or a swapped server key cannot slip past on the next launch, and the
+/// token serial a restarted app leads with, so the exit hands back its inner
+/// address and forwarded ports. Mirrors the engine FFI's `with_persistence`;
+/// the filenames must match for state continuity.
+fn keep_state(
+    builder: WarrenClientBuilder,
+    dir: &std::path::Path,
+) -> Result<WarrenClientBuilder, WarrenFfiError> {
+    let io_err = |_| {
+        err(
+            WarrenErrorKind::Api,
+            "persistence state directory is not usable",
+        )
+    };
+    std::fs::create_dir_all(dir).map_err(io_err)?;
+    let relay_gen = FileGenerationStore::new(dir.join("relay_generation")).map_err(io_err)?;
+    let mh_gen = FileGenerationStore::new(dir.join("multihop_generation")).map_err(io_err)?;
+    let key_store = FileServerKeyStore::new(dir.join("server_key")).map_err(io_err)?;
+    Ok(builder
+        .generation_store(Arc::new(relay_gen))
+        .multihop_generation_store(Arc::new(mh_gen))
+        .server_key_store(Arc::new(key_store))
+        .token_rotation(warren_sdk::kept_token_rotation(&dir.join("token_rotation"))))
+}
+
+/// Follows the anchors `anchors` builds on the client's anchor store: the
+/// file in `state_dir`, so a restarted client verifies under the generation
+/// it reached and still refuses a `404` on a `/v3` route it verified a
+/// document from. Without a state directory the store is the process's
+/// memory. An anchor file that exists and cannot be read is refused as the
+/// other state files are: started from memory instead, the client would
+/// lose its marks and read a legacy route again on a `404`.
+fn follow_anchors(
+    builder: WarrenClientBuilder,
+    state_dir: Option<&std::path::Path>,
+    anchors: impl FnOnce(Arc<dyn AnchorStore>) -> Option<FollowedAnchors>,
+) -> Result<WarrenClientBuilder, WarrenFfiError> {
+    let store: Arc<dyn AnchorStore> = match state_dir {
+        Some(dir) => Arc::new(FileAnchorStore::new(dir.join(ANCHORS_FILE)).map_err(|_| {
+            err(
+                WarrenErrorKind::Api,
+                "persistence state directory is not usable",
+            )
+        })?),
+        None => Arc::new(InMemoryAnchorStore::default()),
+    };
+    Ok(match anchors(store) {
+        Some(followed) => builder.followed_anchors(followed),
+        None => builder,
+    })
+}
+
+/// The environment whose keys the app pins, whose composite anchors this
+/// build ships: the channel the client reads the `/v3` documents under.
+/// `None` when the server key, or a multi-hop root the app pins, is no key
+/// of any environment: that stack signs with no anchor of this build, so
+/// its documents are read from the legacy routes under the pins alone, as
+/// the SDK resolves an overridden key. A blank root is no root, as the SDK
+/// reads a blank override.
+fn channel_environment(server_pin: &str, root_pin: Option<&str>) -> Option<Environment> {
+    let root_pin = root_pin.map(str::trim).filter(|root| !root.is_empty());
+    Environment::ALL.into_iter().find(|environment| {
+        holds(environment.server_pubkeys_hex(), server_pin)
+            && root_pin.is_none_or(|root| holds(environment.multihop_root_pubkeys_hex(), root))
+    })
+}
+
+/// Whether `pin` is one of the keys of `table`.
+fn holds(table: Result<&'static [&'static str], UnprovisionedAnchor>, pin: &str) -> bool {
+    table.is_ok_and(|keys| keys.iter().any(|key| key.eq_ignore_ascii_case(pin.trim())))
 }
 
 /// How every client of the bridge is admitted at an exit: by the wallet's
@@ -612,7 +690,9 @@ mod tests {
         DEVICE_FILE,
     };
     use crate::api::datapath::{BanReasonDto, PinStateDto, WarrenFatalCauseDto};
-    use crate::api::error::{DeviceRefusalDto, WarrenErrorKind, WarrenFfiError};
+    use crate::api::error::{
+        DeviceRefusalDto, SignedDocumentRefusalDto, WarrenErrorKind, WarrenFfiError,
+    };
     use crate::api::identity::generate_mnemonic;
 
     async fn client(
@@ -1086,6 +1166,34 @@ mod tests {
     }
 
     #[test]
+    fn a_withdrawn_v3_document_crosses_the_bridge_typed_as_discovery() {
+        let mapped = map_sdk_error(SdkError::Api(ClientError::DocumentWithdrawn {
+            route: "/v3/exits".to_owned(),
+        }));
+
+        assert!(matches!(mapped.kind, WarrenErrorKind::Discovery));
+        assert_eq!(
+            mapped.signed_document,
+            Some(SignedDocumentRefusalDto::Withdrawn)
+        );
+        assert!(mapped.ban.is_none() && mapped.device.is_none() && mapped.fatal.is_none());
+    }
+
+    #[test]
+    fn a_refused_v3_document_crosses_the_bridge_typed_as_discovery() {
+        let mapped = map_client_error(ClientError::DocumentRefused {
+            route: "/v3/exits".to_owned(),
+            reason: "signature set not covered".into(),
+        });
+
+        assert!(matches!(mapped.kind, WarrenErrorKind::Discovery));
+        assert_eq!(
+            mapped.signed_document,
+            Some(SignedDocumentRefusalDto::Refused)
+        );
+    }
+
+    #[test]
     fn a_plain_403_carries_no_ban() {
         let mapped = map_client_error(ClientError::ServerStatus {
             status: 403,
@@ -1096,5 +1204,325 @@ mod tests {
         assert!(mapped.ban.is_none());
         assert!(mapped.clock_skew.is_none());
         assert!(mapped.device.is_none());
+    }
+}
+
+/// A bridge client reads the signed documents from `/v3` under the anchors
+/// of its channel, over the state it keeps: the anchor generation it reached
+/// and the `/v3` routes it verified a document from outlive the process.
+#[cfg(test)]
+mod documents_v3_tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use warren_contract::product::{Anchor, AnchorSuccessionChain, Environment};
+    use warren_contract::v3_read::FollowedAnchor;
+    use warren_discovery_core::suite_types::{
+        AnchorKey, HolderSeed, KeyClass, KeyPurpose, PolicyRow, SigAlg, SigPolicy, SigningKey,
+        TrustAnchor,
+    };
+    use warren_discovery_core::{sign_relay_list_v3, RelayListV3};
+    use warren_sdk::api::{
+        ClientError, FollowedAnchors, HttpRequest, HttpResponse, HttpTransport, TransportError,
+    };
+    use warren_sdk::identity::WarrenIdentity;
+    use warren_sdk::{SdkError, WarrenClient};
+    use warrenguard_suite::signature::{SignedSuccession, SuccessionStatement};
+
+    use super::{
+        bridge_admission, channel_environment, follow_anchors, keep_state, WarrenClientFrb,
+        ANCHORS_FILE,
+    };
+    use crate::api::error::WarrenErrorKind;
+    use crate::api::identity::generate_mnemonic;
+
+    const BASE: &str = "https://api.example.test";
+    const SUBJECT: &str = "warren/test/server";
+    const SUCCESSION: &str = "/v3/anchors/server/succession";
+
+    /// Answers each path from a table, `404` for any other, and records every
+    /// path asked.
+    #[derive(Clone, Default)]
+    struct Routes {
+        answers: Arc<Mutex<HashMap<String, (u16, String)>>>,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Routes {
+        fn serve(&self, path: &str, status: u16, body: impl Into<String>) -> &Self {
+            self.answers
+                .lock()
+                .unwrap()
+                .insert(path.to_owned(), (status, body.into()));
+            self
+        }
+
+        fn asked(&self, path: &str) -> bool {
+            self.asked.lock().unwrap().iter().any(|p| p == path)
+        }
+    }
+
+    impl HttpTransport for Routes {
+        async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let path = request
+                .url
+                .strip_prefix(BASE)
+                .unwrap_or(&request.url)
+                .to_owned();
+            self.asked.lock().unwrap().push(path.clone());
+            let (status, body) = self
+                .answers
+                .lock()
+                .unwrap()
+                .get(&path)
+                .cloned()
+                .unwrap_or((404, "not found".to_owned()));
+            Ok(HttpResponse::new(status, body.into_bytes()))
+        }
+    }
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::derive(
+            &HolderSeed::from_bytes([seed; 32]),
+            KeyClass::new("server").unwrap(),
+            SigAlg::ANCHOR,
+            KeyPurpose::Objects,
+        )
+        .unwrap()
+    }
+
+    fn row() -> PolicyRow {
+        PolicyRow::new(
+            SigPolicy::Hybrid,
+            vec![SigAlg::ANCHOR],
+            vec![SigAlg::ANCHOR],
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    fn signs_objects(key: &SigningKey) -> AnchorKey {
+        AnchorKey {
+            key: key.public_key().clone(),
+            purpose: KeyPurpose::Objects,
+        }
+    }
+
+    /// A server anchor at generation 1 under `key`. Its statements are held
+    /// to the composite alone: a shipped succession row adds a hash-based
+    /// key, far too slow to sign in a debug test, and the rule followed is
+    /// the same.
+    fn follower(key: &SigningKey) -> FollowedAnchor {
+        FollowedAnchor::new(
+            TrustAnchor::new(SUBJECT.as_bytes().to_vec(), 1, vec![signs_objects(key)]),
+            row(),
+            row(),
+        )
+    }
+
+    /// The chain that moves the anchor from `signer` to `next`, generation 2.
+    fn rotated(signer: &SigningKey, next: &SigningKey) -> String {
+        let statement = SuccessionStatement {
+            subject: SUBJECT.as_bytes().to_vec(),
+            generation: 2,
+            keys: vec![signs_objects(next)],
+        };
+        let signed = SignedSuccession::sign(&statement, &[(signer, [7; 32])]).unwrap();
+        serde_json::to_string(&AnchorSuccessionChain {
+            subject: SUBJECT.to_owned(),
+            statements_hex: vec![hex::encode(signed.encode())],
+        })
+        .unwrap()
+    }
+
+    /// A fresh `/v3` relay list signed by `signer`.
+    fn relay_list(signer: &SigningKey) -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let list = RelayListV3 {
+            nodes: Vec::new(),
+            generation: 7,
+            signed_at: now - 60,
+            expires_at: now + 3600,
+        };
+        serde_json::to_string(&sign_relay_list_v3(&list, &[signer]).unwrap()).unwrap()
+    }
+
+    /// A bridge client keeping its state in `dir`, built as the bridge builds
+    /// one, following the test server anchor held at `held` where a release
+    /// follows the anchors of its channel.
+    fn client(routes: &Routes, dir: &std::path::Path, held: &SigningKey) -> WarrenClient<Routes> {
+        let builder = bridge_admission(WarrenClient::builder())
+            .identity(WarrenIdentity::from_seed(&[0x5a; 32]))
+            .api_base(BASE);
+        let Ok(builder) = keep_state(builder, dir) else {
+            panic!("the state directory is usable");
+        };
+        let held = follower(held);
+        let Ok(builder) = follow_anchors(builder, Some(dir), move |store| {
+            Some(FollowedAnchors::new(held, None, store))
+        }) else {
+            panic!("the anchor file is usable");
+        };
+        builder.build_with_transport(routes.clone()).expect("build")
+    }
+
+    fn state_dir() -> tempfile::TempDir {
+        tempfile::tempdir().expect("scratch dir")
+    }
+
+    #[tokio::test]
+    async fn a_v3_route_verified_before_a_restart_refuses_its_404_after_it() {
+        let (dir, server) = (state_dir(), key(1));
+        let routes = Routes::default();
+        routes.serve("/v3/exits", 200, relay_list(&server));
+        client(&routes, dir.path(), &server)
+            .fetch_exits()
+            .await
+            .expect("the /v3 list");
+
+        routes.serve("/v3/exits", 404, "not found");
+        let restarted = client(&routes, dir.path(), &server).fetch_exits().await;
+
+        assert!(
+            matches!(
+                restarted,
+                Err(SdkError::Api(ClientError::DocumentWithdrawn { .. }))
+            ),
+            "{:?}",
+            restarted.err()
+        );
+        assert!(!routes.asked("/v2/exits"), "the legacy route was read");
+    }
+
+    #[tokio::test]
+    async fn the_anchor_generation_reached_is_kept_across_a_restart() {
+        let (dir, first, next) = (state_dir(), key(1), key(2));
+        let routes = Routes::default();
+        routes.serve(SUCCESSION, 200, rotated(&first, &next)).serve(
+            "/v3/exits",
+            200,
+            relay_list(&next),
+        );
+        client(&routes, dir.path(), &first)
+            .fetch_exits()
+            .await
+            .expect("verified under generation 2");
+
+        // The succession route no longer answers: only the kept chain can
+        // carry the restarted client to the key that signs the list.
+        routes.serve(SUCCESSION, 404, "not found");
+        let restarted = client(&routes, dir.path(), &first);
+
+        let anchors = restarted.api().followed_anchors().expect("followed");
+        assert_eq!(anchors.generation(Anchor::ServerKey), Some(2));
+        restarted
+            .fetch_exits()
+            .await
+            .expect("verified under the kept generation");
+        assert!(dir.path().join(ANCHORS_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn a_bridge_client_whose_anchor_file_cannot_be_read_is_refused() {
+        let dir = state_dir();
+        std::fs::create_dir(dir.path().join(ANCHORS_FILE)).unwrap();
+
+        let refused = WarrenClientFrb::create(
+            generate_mnemonic(),
+            BASE.to_owned(),
+            Vec::new(),
+            first(Environment::Beta.server_pubkeys_hex()).to_owned(),
+            None,
+            false,
+            None,
+            false,
+            Some(dir.path().to_string_lossy().into_owned()),
+            None,
+        )
+        .await;
+
+        let Err(error) = refused else {
+            panic!("an unreadable anchor file was taken for no marks");
+        };
+        assert!(matches!(error.kind, WarrenErrorKind::Api));
+        assert!(
+            error.message.contains("state directory"),
+            "{}",
+            error.message
+        );
+    }
+
+    /// The first key of `table`, an environment the contract provisions.
+    fn first(
+        table: Result<&'static [&'static str], warren_sdk::product::UnprovisionedAnchor>,
+    ) -> &'static str {
+        table.expect("provisioned")[0]
+    }
+
+    #[test]
+    fn the_channel_is_the_environment_whose_keys_the_app_pins() {
+        let server = first(Environment::Beta.server_pubkeys_hex());
+        let root = first(Environment::Beta.multihop_root_pubkeys_hex());
+        let staging = first(Environment::Staging.server_pubkeys_hex());
+
+        assert_eq!(channel_environment(server, None), Some(Environment::Beta));
+        assert_eq!(
+            channel_environment(&server.to_uppercase(), Some(root)),
+            Some(Environment::Beta)
+        );
+        assert_eq!(
+            channel_environment(staging, None),
+            Some(Environment::Staging)
+        );
+        assert_eq!(
+            channel_environment(server, Some("  ")),
+            Some(Environment::Beta),
+            "a blank root is no root"
+        );
+    }
+
+    #[test]
+    fn a_pin_no_environment_holds_follows_no_anchor() {
+        let server = first(Environment::Beta.server_pubkeys_hex());
+        let foreign = "ab".repeat(32);
+
+        assert_eq!(channel_environment(&foreign, None), None);
+        assert_eq!(
+            channel_environment(server, Some(&foreign)),
+            None,
+            "a stack whose root is overridden signs with no anchor of this build"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bridge_client_pinning_its_channel_key_follows_that_channel() {
+        let server = first(Environment::Beta.server_pubkeys_hex());
+        let create = |pin: String| {
+            WarrenClientFrb::create(
+                generate_mnemonic(),
+                BASE.to_owned(),
+                Vec::new(),
+                pin,
+                None,
+                false,
+                None,
+                false,
+                None,
+                None,
+            )
+        };
+
+        let Ok(beta) = create(server.to_owned()).await else {
+            panic!("a beta client builds");
+        };
+        let Ok(other) = create("00".repeat(32)).await else {
+            panic!("a client of another stack builds");
+        };
+
+        assert!(beta.inner.api().followed_anchors().is_some());
+        assert!(other.inner.api().followed_anchors().is_none());
     }
 }

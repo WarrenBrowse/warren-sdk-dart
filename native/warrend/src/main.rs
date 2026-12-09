@@ -45,7 +45,11 @@ use tokio::net::UnixStream;
 use warren_sdk::api::ClientError;
 use warren_sdk::discovery::VerifiedExit;
 use warren_sdk::identity::WarrenIdentity;
-use warren_sdk::{Circuit, SdkError, SupervisedTunHandle, WarrenClient, WarrenClientBuilder};
+use warren_sdk::product::{Environment, UnprovisionedAnchor};
+use warren_sdk::{
+    AnchorStore, Circuit, FollowedAnchors, InMemoryAnchorStore, SdkError, SupervisedTunHandle,
+    WarrenClient, WarrenClientBuilder,
+};
 use zeroize::Zeroize;
 
 /// How the daemon's client is admitted at an exit: by the wallet's anonymous
@@ -54,6 +58,37 @@ use zeroize::Zeroize;
 /// the exit it lands on.
 fn daemon_admission(builder: WarrenClientBuilder) -> WarrenClientBuilder {
     builder.session_admission(warren_sdk::SessionAdmission::TokensOnly)
+}
+
+/// The environment whose keys the app pins, whose composite anchors this
+/// build ships: the channel the client reads the `/v3` documents under.
+/// `None` when the server key, or a multi-hop root the app pins, is no key
+/// of any environment: that stack signs with no anchor of this build, so its
+/// documents are read from the legacy routes under the pins alone, as the
+/// SDK resolves an overridden key, a blank root being no root. The same
+/// rule as the Flutter bridge's.
+fn channel_environment(server_pin: &str, root_pin: Option<&str>) -> Option<Environment> {
+    let root_pin = root_pin.map(str::trim).filter(|root| !root.is_empty());
+    Environment::ALL.into_iter().find(|environment| {
+        holds(environment.server_pubkeys_hex(), server_pin)
+            && root_pin.is_none_or(|root| holds(environment.multihop_root_pubkeys_hex(), root))
+    })
+}
+
+/// The store of the anchors the daemon's clients follow and of the `/v3`
+/// routes they verified a document from, one for the daemon's process.
+/// The app configures a new client at every connect, so a store per client
+/// would forget the marks between two connects and read a legacy route again
+/// on a `404`. The daemon keeps no state directory: a restarted daemon starts
+/// from the shipped generation and follows the served chain again.
+fn daemon_anchors() -> Arc<dyn AnchorStore> {
+    static STORE: std::sync::OnceLock<Arc<InMemoryAnchorStore>> = std::sync::OnceLock::new();
+    STORE.get_or_init(Arc::default).clone()
+}
+
+/// Whether `pin` is one of the keys of `table`.
+fn holds(table: Result<&'static [&'static str], UnprovisionedAnchor>, pin: &str) -> bool {
+    table.is_ok_and(|keys| keys.iter().any(|key| key.eq_ignore_ascii_case(pin.trim())))
 }
 
 /// The control-plane HTTP transport warrend's client egresses through.
@@ -86,7 +121,9 @@ fn build_cp_transport() -> Result<CpTransport, warren_sdk::api::TransportError> 
 use cmd::{CmdRunner, SystemRunner};
 use control_socket::ControlSocket;
 use posture::{stop_action, StopAction, StopTrigger};
-use protocol::{ClockSkew, ConnState, Event, Request, WireFatalCause, WirePinPolicy};
+use protocol::{
+    ClockSkew, ConnState, Event, Request, WireFatalCause, WirePinPolicy, WireSignedDocument,
+};
 
 /// The control socket when no path is given, where the SDK's
 /// `defaultDaemonSocketPath` connects. Its directory is created root-owned, so
@@ -549,6 +586,7 @@ fn revoked_event() -> Event {
         message: "this device was disconnected from another device of the account".to_owned(),
         clock_skew: None,
         fatal_cause: Some(WireFatalCause::DeviceRevoked),
+        signed_document: None,
     }
 }
 
@@ -829,12 +867,18 @@ async fn handle(
             mnemonic.zeroize();
             let identity =
                 identity_result.map_err(|_| Event::error("identity", "invalid mnemonic"))?;
+            let channel = channel_environment(&server_pubkey_pin, multihop_root_pin.as_deref());
             let mut builder = daemon_admission(WarrenClient::builder())
                 .identity(identity)
                 .api_base(api_base)
                 .server_pubkey_pin(server_pubkey_pin);
             if let Some(root) = multihop_root_pin {
                 builder = builder.multihop_root_pubkey_pin(root);
+            }
+            if let Some(followed) = channel
+                .and_then(|environment| FollowedAnchors::shipped(environment, daemon_anchors()))
+            {
+                builder = builder.followed_anchors(followed);
             }
             if request_ipv6 {
                 builder = builder.request_ipv6();
@@ -1069,7 +1113,15 @@ fn find_exit(directory: &[VerifiedExit], exit_pubkey_hex: &str) -> Result<Verifi
 /// a clock refusal with its offset, and the engine's own fatal verdict on a
 /// multihop failure. The verdict is read, never re-decided here.
 fn map_sdk_error(error: SdkError) -> Event {
+    // A refused `/v3` document is a verification verdict on what the API
+    // served, as a bad relay-list signature is, never a failed call.
+    let signed_document = match &error {
+        SdkError::Api(ClientError::DocumentRefused { .. }) => Some(WireSignedDocument::Refused),
+        SdkError::Api(ClientError::DocumentWithdrawn { .. }) => Some(WireSignedDocument::Withdrawn),
+        _ => None,
+    };
     let kind = match error {
+        _ if signed_document.is_some() => "discovery",
         SdkError::Discovery(_)
         | SdkError::Selector(_)
         | SdkError::StaleRelayList
@@ -1103,11 +1155,18 @@ fn map_sdk_error(error: SdkError) -> Event {
         SdkError::FirstSession(_) => error.retryability().fatal_cause().map(WireFatalCause::from),
         _ => None,
     };
+    // A refused document's source chain can quote the unverified body, text
+    // whoever forged it chose: its route alone crosses, as on the bridge.
+    let message = match signed_document {
+        Some(_) => error.to_string(),
+        None => error_chain(&error),
+    };
     Event::Error {
         kind: kind.to_owned(),
-        message: error_chain(&error),
+        message,
         clock_skew,
         fatal_cause,
+        signed_document,
     }
 }
 
@@ -1331,6 +1390,92 @@ mod tests {
             None
         );
         assert!(session.device.is_none());
+    }
+
+    /// Configures a fresh session pinning `server` (and `root` when given),
+    /// and says whether its client follows composite anchors.
+    async fn follows_anchors(server: &str, root: Option<&str>) -> bool {
+        let mut frame: serde_json::Value =
+            serde_json::from_slice(&configure_frame(None)).expect("json");
+        frame["serverPubkeyPin"] = server.into();
+        if let Some(root) = root {
+            frame["multihopRootPin"] = root.into();
+        }
+        let request: Request = serde_json::from_value(frame).expect("configure");
+        let mut session = Session::default();
+
+        let answer = handle(
+            &mut session,
+            &Arc::new(Mutex::new(None)),
+            &(Arc::new(RecordingRunner::default()) as Arc<dyn CmdRunner>),
+            &Arc::new(AtomicBool::new(false)),
+            &tokio::sync::mpsc::channel(1).0,
+            request,
+        )
+        .await;
+
+        assert!(matches!(answer, Ok(None)));
+        let client = session.client.as_ref().expect("configured");
+        client.api().followed_anchors().is_some()
+    }
+
+    #[tokio::test]
+    async fn a_configure_pinning_its_channel_key_follows_that_channel() {
+        use warren_sdk::product::Environment;
+        let server = Environment::Beta.server_pubkeys_hex().expect("beta")[0];
+        let root = Environment::Beta.multihop_root_pubkeys_hex().expect("beta")[0];
+
+        assert!(follows_anchors(server, None).await);
+        assert!(follows_anchors(server, Some(root)).await);
+    }
+
+    #[tokio::test]
+    async fn a_configure_pinning_a_key_of_no_environment_follows_no_anchor() {
+        use warren_sdk::product::Environment;
+        let server = Environment::Beta.server_pubkeys_hex().expect("beta")[0];
+        let foreign = "ab".repeat(32);
+
+        assert!(!follows_anchors(&foreign, None).await);
+        assert!(
+            !follows_anchors(server, Some(&foreign)).await,
+            "a stack whose root is overridden signs with no anchor of this build"
+        );
+        assert!(
+            follows_anchors(server, Some("  ")).await,
+            "a blank root is no root"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_marked_before_a_connect_stays_marked_for_the_next_one() {
+        use warren_sdk::product::{Anchor, Environment};
+        let server = Environment::Beta.server_pubkeys_hex().expect("beta")[0];
+        let scope = Environment::Beta
+            .anchor_table(Anchor::ServerKey)
+            .expect("beta")
+            .subject();
+        // A route a client of an earlier connect verified a document from.
+        daemon_anchors().store_seen(&scope, &["/v3/tokens/keys".to_owned()]);
+
+        let mut frame: serde_json::Value =
+            serde_json::from_slice(&configure_frame(None)).expect("json");
+        frame["serverPubkeyPin"] = server.into();
+        let request: Request = serde_json::from_value(frame).expect("configure");
+        let mut session = Session::default();
+        let answer = handle(
+            &mut session,
+            &Arc::new(Mutex::new(None)),
+            &(Arc::new(RecordingRunner::default()) as Arc<dyn CmdRunner>),
+            &Arc::new(AtomicBool::new(false)),
+            &tokio::sync::mpsc::channel(1).0,
+            request,
+        )
+        .await;
+
+        assert!(matches!(answer, Ok(None)));
+        let client = session.client.as_ref().expect("configured");
+        let anchors = client.api().followed_anchors().expect("beta's anchors");
+        assert!(anchors.v3_seen().is_seen("/v3/tokens/keys"));
     }
 
     #[tokio::test]
@@ -2168,6 +2313,43 @@ mod error_mapping_tests {
     use super::*;
     use warren_sdk::transport::MultihopError;
     use warren_sdk::NoSessionTokenCause;
+
+    #[test]
+    fn a_withdrawn_v3_document_crosses_the_ipc_typed_as_discovery() {
+        let event = map_sdk_error(SdkError::Api(ClientError::DocumentWithdrawn {
+            route: "/v3/exits".to_owned(),
+        }));
+
+        let json = serde_json::to_value(&event).expect("event json");
+        assert_eq!(json["kind"], "discovery");
+        assert_eq!(json["signedDocument"], "withdrawn");
+        assert!(json.get("fatalCause").is_none(), "{json}");
+    }
+
+    #[test]
+    fn a_refused_v3_document_crosses_the_ipc_typed_as_discovery() {
+        let event = map_sdk_error(SdkError::Api(ClientError::DocumentRefused {
+            route: "/v3/exits".to_owned(),
+            reason: "signature set not covered".into(),
+        }));
+
+        let json = serde_json::to_value(&event).expect("event json");
+        assert_eq!(json["kind"], "discovery");
+        assert_eq!(json["signedDocument"], "refused");
+    }
+
+    #[test]
+    fn a_refused_v3_document_crosses_without_what_its_body_said() {
+        let event = map_sdk_error(SdkError::Api(ClientError::DocumentRefused {
+            route: "/v3/exits".to_owned(),
+            reason: "unknown field `forged-by-the-sender`".into(),
+        }));
+
+        let json = serde_json::to_value(&event).expect("event json");
+        let message = json["message"].as_str().expect("message");
+        assert!(message.contains("/v3/exits"), "{message}");
+        assert!(!message.contains("forged-by-the-sender"), "{message}");
+    }
 
     #[test]
     fn a_revocation_on_dial_crosses_the_ipc_as_its_cause() {

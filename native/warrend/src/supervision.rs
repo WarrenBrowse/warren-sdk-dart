@@ -108,6 +108,7 @@ pub fn event_for(snapshot: &Snapshot) -> Event {
                 message: "the session was refused for good".to_owned(),
                 clock_skew: None,
                 fatal_cause: Some(WireFatalCause::from(cause)),
+                signed_document: None,
             },
             None => Event::state(ConnState::Failed),
         },

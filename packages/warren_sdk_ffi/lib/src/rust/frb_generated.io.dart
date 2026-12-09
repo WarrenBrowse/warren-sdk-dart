@@ -146,6 +146,10 @@ abstract class WarrenRustBridgeApiImplPlatform
   PinStateDto dco_decode_box_autoadd_pin_state_dto(dynamic raw);
 
   @protected
+  SignedDocumentRefusalDto dco_decode_box_autoadd_signed_document_refusal_dto(
+      dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -234,6 +238,10 @@ abstract class WarrenRustBridgeApiImplPlatform
   PinStateDto? dco_decode_opt_box_autoadd_pin_state_dto(dynamic raw);
 
   @protected
+  SignedDocumentRefusalDto?
+      dco_decode_opt_box_autoadd_signed_document_refusal_dto(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -257,6 +265,9 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   PortFollowPolicyDto dco_decode_port_follow_policy_dto(dynamic raw);
+
+  @protected
+  SignedDocumentRefusalDto dco_decode_signed_document_refusal_dto(dynamic raw);
 
   @protected
   SignedRequest dco_decode_signed_request(dynamic raw);
@@ -410,6 +421,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       SseDeserializer deserializer);
 
   @protected
+  SignedDocumentRefusalDto sse_decode_box_autoadd_signed_document_refusal_dto(
+      SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -508,6 +523,11 @@ abstract class WarrenRustBridgeApiImplPlatform
       SseDeserializer deserializer);
 
   @protected
+  SignedDocumentRefusalDto?
+      sse_decode_opt_box_autoadd_signed_document_refusal_dto(
+          SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -533,6 +553,10 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   PortFollowPolicyDto sse_decode_port_follow_policy_dto(
+      SseDeserializer deserializer);
+
+  @protected
+  SignedDocumentRefusalDto sse_decode_signed_document_refusal_dto(
       SseDeserializer deserializer);
 
   @protected
@@ -687,6 +711,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       PinStateDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_signed_document_refusal_dto(
+      SignedDocumentRefusalDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
 
   @protected
@@ -790,6 +818,10 @@ abstract class WarrenRustBridgeApiImplPlatform
       PinStateDto? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_signed_document_refusal_dto(
+      SignedDocumentRefusalDto? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
@@ -816,6 +848,10 @@ abstract class WarrenRustBridgeApiImplPlatform
   @protected
   void sse_encode_port_follow_policy_dto(
       PortFollowPolicyDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_signed_document_refusal_dto(
+      SignedDocumentRefusalDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_signed_request(SignedRequest self, SseSerializer serializer);

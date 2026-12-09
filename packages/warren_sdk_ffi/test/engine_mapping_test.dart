@@ -38,6 +38,41 @@ void main() {
     });
   });
 
+  group('mapEngineError types a refused /v3 signed document', () {
+    test('a 404 after a verified document as WarrenDocumentWithdrawnError', () {
+      final mapped = mapEngineError(
+        const WarrenFfiError(
+          kind: WarrenErrorKind.discovery,
+          message: '/v3/exits answered 404 after a verified document',
+          signedDocument: SignedDocumentRefusalDto.withdrawn,
+        ),
+      );
+
+      expect(mapped, isA<WarrenDiscoveryError>());
+      expect(mapped, isA<WarrenDocumentWithdrawnError>());
+      expect(mapped.code, 'discovery/document-withdrawn');
+      expect(
+        mapped.message,
+        '/v3/exits answered 404 after a verified document',
+      );
+    });
+
+    test('a document the anchors refuse as WarrenDocumentRefusedError', () {
+      final mapped = mapEngineError(
+        const WarrenFfiError(
+          kind: WarrenErrorKind.discovery,
+          message: 'the signed document of /v3/exits is refused',
+          signedDocument: SignedDocumentRefusalDto.refused,
+        ),
+      );
+
+      expect(mapped, isA<WarrenDiscoveryError>());
+      expect(mapped, isA<WarrenDocumentRefusedError>());
+      expect(mapped.code, 'discovery/document-refused');
+      expect(mapped.message, 'the signed document of /v3/exits is refused');
+    });
+  });
+
   group('mapEngineError types a connect whose first session failed', () {
     test('a refusal as WarrenConnectRefusedError with its cause', () {
       final mapped = mapEngineError(

@@ -228,8 +228,9 @@ final class StateEvent extends DaemonMessage {
 
 /// A redacted failure (daemon to app).
 ///
-/// [clockSkew] and [fatalCause] are present only when the engine typed the
-/// failure; an older daemon omits them and the event reads as before.
+/// [clockSkew], [fatalCause] and [signedDocument] are present only when the
+/// engine typed the failure; an older daemon omits them and the event reads
+/// as before.
 final class ErrorEvent extends DaemonMessage {
   /// Creates an error event.
   const ErrorEvent({
@@ -237,6 +238,7 @@ final class ErrorEvent extends DaemonMessage {
     required this.message,
     this.clockSkew,
     this.fatalCause,
+    this.signedDocument,
   });
 
   /// The failure category (`identity`, `api`, `discovery`, `tunnel`,
@@ -254,6 +256,10 @@ final class ErrorEvent extends DaemonMessage {
   /// helps.
   final WarrenFatalCause? fatalCause;
 
+  /// Present when a `/v3` signed document was refused under the anchors the
+  /// daemon's client follows: it kept what it held and read no legacy route.
+  final DaemonSignedDocument? signedDocument;
+
   @override
   Map<String, Object?> toJson() => {
         'type': 'error',
@@ -261,6 +267,7 @@ final class ErrorEvent extends DaemonMessage {
         'message': message,
         if (clockSkew case final skew?) 'clockSkew': skew.toJson(),
         if (fatalCause case final cause?) 'fatalCause': cause.name,
+        if (signedDocument case final refusal?) 'signedDocument': refusal.name,
       };
 
   static ErrorEvent _fromJson(Map<String, Object?> json) => ErrorEvent(
@@ -274,13 +281,33 @@ final class ErrorEvent extends DaemonMessage {
           final String name => _fatalCauseNamed(name),
           _ => null,
         },
+        signedDocument: switch (json['signedDocument']) {
+          final String name => _signedDocumentNamed(name),
+          _ => null,
+        },
       );
+
+  // A refusal this client does not know yet is still a refusal: read as no
+  // refusal, the document's route would look like any failed call.
+  static DaemonSignedDocument _signedDocumentNamed(String name) =>
+      DaemonSignedDocument.values.asNameMap()[name] ??
+      DaemonSignedDocument.refused;
 
   // A cause this client does not know yet still reads as definitive: taken
   // for a transient failure, a consumer would redial a fatal forever.
   static WarrenFatalCause _fatalCauseNamed(String name) =>
       WarrenFatalCause.values.asNameMap()[name] ??
       WarrenFatalCause.policyRefused;
+}
+
+/// Why a `/v3` signed document was refused, as the daemon reports it.
+enum DaemonSignedDocument {
+  /// The anchors the client follows refuse the document the route answered,
+  /// also once they followed their succession.
+  refused,
+
+  /// The route answered `404` after the client verified a document from it.
+  withdrawn,
 }
 
 /// The server's clock refusal as the daemon reports it.

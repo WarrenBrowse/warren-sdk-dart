@@ -147,6 +147,39 @@ void main() {
     );
   });
 
+  test('a refused /v3 signed document arrives typed as a discovery error',
+      () async {
+    const typed = {
+      DaemonSignedDocument.withdrawn: (
+        WarrenDocumentWithdrawnError,
+        'discovery/document-withdrawn',
+      ),
+      DaemonSignedDocument.refused: (
+        WarrenDocumentRefusedError,
+        'discovery/document-refused',
+      ),
+    };
+    for (final MapEntry(key: refusal, value: (type, code)) in typed.entries) {
+      final caught = client.states.first.then<Object?>(
+        (_) => null,
+        onError: (Object e) => e,
+      );
+      daemonSends(
+        ErrorEvent(
+          kind: 'discovery',
+          message: '/v3/exits refused',
+          signedDocument: refusal,
+        ),
+      );
+      final error = await caught;
+      expect(error, isA<WarrenDiscoveryError>(), reason: '$refusal');
+      expect(error.runtimeType, type, reason: '$refusal');
+      final typedError = error! as WarrenError;
+      expect(typedError.code, code);
+      expect(typedError.message, '/v3/exits refused');
+    }
+  });
+
   test('an engine fatal verdict arrives as a failed state carrying its cause',
       () async {
     // The fatal cause is what tells a consumer to stop redialing; as a bare

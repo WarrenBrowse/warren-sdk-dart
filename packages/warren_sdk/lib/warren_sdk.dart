@@ -53,6 +53,8 @@ export 'package:warren_sdk_platform_interface/warren_sdk_platform_interface.dart
         WarrenDevicePlatform,
         WarrenDeviceRevokedError,
         WarrenDiscoveryError,
+        WarrenDocumentRefusedError,
+        WarrenDocumentWithdrawnError,
         WarrenError,
         WarrenFatalCause,
         WarrenForwardedPort,

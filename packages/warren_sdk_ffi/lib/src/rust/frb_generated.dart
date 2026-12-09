@@ -1723,6 +1723,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  SignedDocumentRefusalDto dco_decode_box_autoadd_signed_document_refusal_dto(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_signed_document_refusal_dto(raw);
+  }
+
+  @protected
   int dco_decode_box_autoadd_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -1938,6 +1945,15 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  SignedDocumentRefusalDto?
+      dco_decode_opt_box_autoadd_signed_document_refusal_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_signed_document_refusal_dto(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
@@ -1997,6 +2013,12 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   PortFollowPolicyDto dco_decode_port_follow_policy_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return PortFollowPolicyDto.values[raw as int];
+  }
+
+  @protected
+  SignedDocumentRefusalDto dco_decode_signed_document_refusal_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SignedDocumentRefusalDto.values[raw as int];
   }
 
   @protected
@@ -2073,8 +2095,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   WarrenFfiError dco_decode_warren_ffi_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return WarrenFfiError(
       kind: dco_decode_warren_error_kind(arr[0]),
       message: dco_decode_String(arr[1]),
@@ -2083,6 +2105,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       device: dco_decode_opt_box_autoadd_device_refusal_dto(arr[4]),
       fatal: dco_decode_opt_box_autoadd_warren_fatal_cause_dto(arr[5]),
       pinState: dco_decode_opt_box_autoadd_pin_state_dto(arr[6]),
+      signedDocument:
+          dco_decode_opt_box_autoadd_signed_document_refusal_dto(arr[7]),
     );
   }
 
@@ -2311,6 +2335,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_pin_state_dto(deserializer));
+  }
+
+  @protected
+  SignedDocumentRefusalDto sse_decode_box_autoadd_signed_document_refusal_dto(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_signed_document_refusal_dto(deserializer));
   }
 
   @protected
@@ -2608,6 +2639,19 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  SignedDocumentRefusalDto?
+      sse_decode_opt_box_autoadd_signed_document_refusal_dto(
+          SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_signed_document_refusal_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2692,6 +2736,14 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  SignedDocumentRefusalDto sse_decode_signed_document_refusal_dto(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SignedDocumentRefusalDto.values[inner];
+  }
+
+  @protected
   SignedRequest sse_decode_signed_request(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_pubkeySs58 = sse_decode_String(deserializer);
@@ -2772,6 +2824,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     var var_fatal =
         sse_decode_opt_box_autoadd_warren_fatal_cause_dto(deserializer);
     var var_pinState = sse_decode_opt_box_autoadd_pin_state_dto(deserializer);
+    var var_signedDocument =
+        sse_decode_opt_box_autoadd_signed_document_refusal_dto(deserializer);
     return WarrenFfiError(
         kind: var_kind,
         message: var_message,
@@ -2779,7 +2833,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         clockSkew: var_clockSkew,
         device: var_device,
         fatal: var_fatal,
-        pinState: var_pinState);
+        pinState: var_pinState,
+        signedDocument: var_signedDocument);
   }
 
   @protected
@@ -3047,6 +3102,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  void sse_encode_box_autoadd_signed_document_refusal_dto(
+      SignedDocumentRefusalDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_signed_document_refusal_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_16(self, serializer);
@@ -3302,6 +3364,17 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_signed_document_refusal_dto(
+      SignedDocumentRefusalDto? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_signed_document_refusal_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3366,6 +3439,13 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   @protected
   void sse_encode_port_follow_policy_dto(
       PortFollowPolicyDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_signed_document_refusal_dto(
+      SignedDocumentRefusalDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -3443,6 +3523,8 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     sse_encode_opt_box_autoadd_device_refusal_dto(self.device, serializer);
     sse_encode_opt_box_autoadd_warren_fatal_cause_dto(self.fatal, serializer);
     sse_encode_opt_box_autoadd_pin_state_dto(self.pinState, serializer);
+    sse_encode_opt_box_autoadd_signed_document_refusal_dto(
+        self.signedDocument, serializer);
   }
 }
 

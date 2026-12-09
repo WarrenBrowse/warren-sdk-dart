@@ -94,6 +94,40 @@ void main() {
       expect(e.clockSkew?.offsetSecs, isNull);
     });
 
+    test('carries a refused /v3 signed document by its name', () {
+      for (final refusal in DaemonSignedDocument.values) {
+        final e = parse({
+          'kind': 'discovery',
+          'message': 'signed document',
+          'signedDocument': refusal.name,
+        });
+        expect(e.signedDocument, refusal);
+        expect(e.fatalCause, isNull);
+      }
+    });
+
+    test('reads a signed document refusal this client does not know as refused',
+        () {
+      // Still a refusal: read as none, it would look like any failed call.
+      final e = parse({
+        'kind': 'discovery',
+        'message': 'signed document',
+        'signedDocument': 'fromAFutureDaemon',
+      });
+      expect(e.signedDocument, DaemonSignedDocument.refused);
+    });
+
+    test('round-trips a refused /v3 signed document', () {
+      final e = DaemonMessage.fromJson(
+        const ErrorEvent(
+          kind: 'discovery',
+          message: 'withdrawn',
+          signedDocument: DaemonSignedDocument.withdrawn,
+        ).toJson(),
+      ) as ErrorEvent;
+      expect(e.signedDocument, DaemonSignedDocument.withdrawn);
+    });
+
     test('carries the engine fatal cause by its name', () {
       final e = parse({
         'kind': 'tunnel',

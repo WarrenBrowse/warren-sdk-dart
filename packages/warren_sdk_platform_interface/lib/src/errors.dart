@@ -123,9 +123,37 @@ final class WarrenInvalidDeviceIdError extends WarrenApiError {
 
 /// Relay-list verification or exit selection failed (bad signature, rollback,
 /// expiry, or no exit matched the query).
-final class WarrenDiscoveryError extends WarrenError {
+base class WarrenDiscoveryError extends WarrenError {
   /// Creates a discovery error.
   const WarrenDiscoveryError({required super.code, required super.message});
+}
+
+/// A `/v3` signed document (the exit list, an issuer directory, the
+/// multi-hop directory) that the anchors of the client's channel refuse:
+/// forged, of another schema, or signed by keys they do not cover, still
+/// refused once the anchors followed their succession.
+///
+/// The client keeps what it held and reads no legacy route instead, since
+/// a party able to spoil the `/v3` answer would otherwise choose the route
+/// the client reads. It is a [WarrenDiscoveryError], so an existing
+/// `on WarrenDiscoveryError` handler still catches it.
+final class WarrenDocumentRefusedError extends WarrenDiscoveryError {
+  /// Creates the refusal.
+  const WarrenDocumentRefusedError({required super.message})
+      : super(code: 'discovery/document-refused');
+}
+
+/// A `/v3` route this client verified a document from answered `404`.
+///
+/// Once the API has served `/v3`, only a party able to break the transport
+/// turns its answer into a `404`, so the client keeps what it held and
+/// reads no legacy route. The mark outlives the process where the client
+/// keeps a state directory. It is a [WarrenDiscoveryError], so an existing
+/// `on WarrenDiscoveryError` handler still catches it.
+final class WarrenDocumentWithdrawnError extends WarrenDiscoveryError {
+  /// Creates the refusal.
+  const WarrenDocumentWithdrawnError({required super.message})
+      : super(code: 'discovery/document-withdrawn');
 }
 
 /// The tunnel or datapath failed (handshake, transport, multihop, TUN setup).

@@ -18,7 +18,7 @@ crate-type = ["cdylib", "staticlib"]
 # For local co-development against a working copy of the engine, use the
 # documented gitignored path override (see the repo README, "Local co-development")
 # so this pin stays the single source of truth for CI and releases.
-warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "d3bfe6044b3b99381cf215a4e53cfc68995a0a25" }
+warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "4724d508df10e97be30835ca8ac5b7e982e2f0fc" }
 
 flutter_rust_bridge = "=2.12.0"
 anyhow = "1"
@@ -35,8 +35,16 @@ tokio = { version = "1", features = ["sync", "net", "time", "rt"] }
 tokio = { version = "1", features = ["sync", "net", "time", "rt", "rt-multi-thread", "macros"] }
 # The engine's fake token exit and issuer, at the engine rev the crate pins,
 # so a test reads which setup request the bridge's client sends.
-warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "d3bfe6044b3b99381cf215a4e53cfc68995a0a25" }
+warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "4724d508df10e97be30835ca8ac5b7e982e2f0fc" }
 ed25519-dalek = "2"
+# Sign the `/v3` relay list and the anchor succession a bridge client reads,
+# with the contract and engine the SDK pins (the patches below resolve them
+# to the same siblings).
+warren-contract = { git = "https://github.com/WarrenBrowse/warren-contract.git", rev = "ad4ca5ad18e28dce10bf743ba96e28c4a401d76e" }
+warren-discovery-core = { git = "https://github.com/WarrenBrowse/warren-contract.git", rev = "ad4ca5ad18e28dce10bf743ba96e28c4a401d76e" }
+warrenguard-suite = { git = "https://github.com/WarrenBrowse/warrenguard.git", rev = "0e5d030e88bf421ee35d9ff162f19955358be1f3", features = ["signatures"] }
+serde_json = "1"
+tempfile = "3"
 
 # `frb_expand` is set by flutter_rust_bridge_codegen during its cargo-expand pass
 # to exclude the generated module; register it so it is not an unexpected cfg.

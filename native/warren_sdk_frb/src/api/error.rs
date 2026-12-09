@@ -44,6 +44,25 @@ pub struct WarrenFfiError {
     /// datapath stood then. `PinnedLocationUnavailable` says the signed exit
     /// list withdraws the pinned location (maintenance).
     pub pin_state: Option<PinStateDto>,
+    /// Present when a `/v3` signed document was refused under the anchors
+    /// the client follows. The client kept what it held and read no legacy
+    /// route: a party able to spoil the `/v3` answer would otherwise choose
+    /// the route the client reads.
+    pub signed_document: Option<SignedDocumentRefusalDto>,
+}
+
+/// Why a `/v3` signed document (the exit list, an issuer directory, the
+/// multi-hop directory) was refused, typed for Dart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedDocumentRefusalDto {
+    /// The route answered a document the followed anchors refuse (forged,
+    /// another schema, a signature set they do not cover), still refused
+    /// once the anchors followed their succession chain.
+    Refused,
+    /// The route answered `404` after this client verified a document from
+    /// it. Once the API served `/v3`, only a party able to break the
+    /// transport turns its answer into a `404`.
+    Withdrawn,
 }
 
 /// A device registry refusal (warren-core doc 115), typed for Dart.

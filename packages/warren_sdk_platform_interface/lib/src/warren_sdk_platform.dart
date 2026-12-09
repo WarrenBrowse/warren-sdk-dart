@@ -44,6 +44,13 @@ class WarrenClientConfig {
   final List<String> apiAlternativeHosts;
 
   /// The pinned server public key (hex) used to verify the signed relay list.
+  ///
+  /// When it, and [multihopRootPin] if given, are keys of an environment the
+  /// engine ships anchors for, the client reads every signed document from
+  /// its `/v3` route under that environment's composite anchors, and a
+  /// legacy route only on a `404` from a `/v3` route it never verified a
+  /// document from. A refused `/v3` document surfaces as a
+  /// [WarrenDocumentRefusedError] or a [WarrenDocumentWithdrawnError].
   final String serverPubkeyPin;
 
   /// Optional pinned multihop directory root, for stricter PKI verification.
@@ -73,9 +80,13 @@ class WarrenClientConfig {
   /// firewall to hold.
   final bool lockdown;
 
-  /// Optional directory for on-disk persistence of the anti-rollback floors and
-  /// the TOFU server pin. Without it those live in memory only, so rollback
-  /// protection does not survive a restart. Pass a private, app-owned path.
+  /// Optional directory for on-disk persistence of the anti-rollback floors,
+  /// the TOFU server pin, the anchor generation the client reached and the
+  /// `/v3` routes it verified a document from (the in-process engine; the
+  /// desktop daemon keeps no state directory). Without it those live
+  /// in memory only, so rollback protection and the refusal of a later `404`
+  /// on a `/v3` route do not survive a restart. Pass a private, app-owned
+  /// path.
   final String? stateDir;
 
   /// The embedding app's version (semver, at most 32 characters of

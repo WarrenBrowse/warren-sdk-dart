@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'datapath.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// The server's ban refusal (403 `{"error":"banned"}`), typed for Dart.
 class BanRefusalDto {
@@ -74,6 +74,21 @@ enum DeviceRefusalDto {
   ;
 }
 
+/// Why a `/v3` signed document (the exit list, an issuer directory, the
+/// multi-hop directory) was refused, typed for Dart.
+enum SignedDocumentRefusalDto {
+  /// The route answered a document the followed anchors refuse (forged,
+  /// another schema, a signature set they do not cover), still refused
+  /// once the anchors followed their succession chain.
+  refused,
+
+  /// The route answered `404` after this client verified a document from
+  /// it. Once the API served `/v3`, only a party able to break the
+  /// transport turns its answer into a `404`.
+  withdrawn,
+  ;
+}
+
 /// Category of a redacted failure crossing the bridge.
 enum WarrenErrorKind {
   /// The mnemonic, key or signing input was malformed.
@@ -123,6 +138,12 @@ class WarrenFfiError implements FrbException {
   /// list withdraws the pinned location (maintenance).
   final PinStateDto? pinState;
 
+  /// Present when a `/v3` signed document was refused under the anchors
+  /// the client follows. The client kept what it held and read no legacy
+  /// route: a party able to spoil the `/v3` answer would otherwise choose
+  /// the route the client reads.
+  final SignedDocumentRefusalDto? signedDocument;
+
   const WarrenFfiError({
     required this.kind,
     required this.message,
@@ -131,6 +152,7 @@ class WarrenFfiError implements FrbException {
     this.device,
     this.fatal,
     this.pinState,
+    this.signedDocument,
   });
 
   @override
@@ -141,7 +163,8 @@ class WarrenFfiError implements FrbException {
       clockSkew.hashCode ^
       device.hashCode ^
       fatal.hashCode ^
-      pinState.hashCode;
+      pinState.hashCode ^
+      signedDocument.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -154,5 +177,6 @@ class WarrenFfiError implements FrbException {
           clockSkew == other.clockSkew &&
           device == other.device &&
           fatal == other.fatal &&
-          pinState == other.pinState;
+          pinState == other.pinState &&
+          signedDocument == other.signedDocument;
 }
