@@ -19,7 +19,7 @@ pub enum DevicePlatformDto {
     Windows,
     /// Linux desktop app.
     Linux,
-    /// A command-line client (warren-cli, wclaude).
+    /// A command-line client (warren-cli).
     Cli,
     /// The browser extension's helper.
     Browser,

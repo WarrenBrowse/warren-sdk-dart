@@ -21,7 +21,7 @@ enum WarrenDevicePlatform {
   /// Linux desktop app.
   linux,
 
-  /// A command-line client (warren-cli, wclaude).
+  /// A command-line client (warren-cli).
   cli,
 
   /// The browser extension's helper.
