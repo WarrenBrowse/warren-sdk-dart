@@ -524,10 +524,18 @@ fn map_client_error(error: ClientError) -> WarrenFfiError {
         ClientError::DeviceLimitReached => Some(DeviceRefusalDto::LimitReached),
         _ => None,
     };
+    // The API refusing this build's authentication for the account is the
+    // same verdict as the exits refusing its seal: only an update ends it,
+    // and the app already renders that cause.
+    let fatal = match &error {
+        ClientError::UpdateRequired => Some(WarrenFatalCauseDto::UpdateRequired),
+        _ => None,
+    };
     WarrenFfiError {
         ban,
         clock_skew,
         device,
+        fatal,
         ..err(WarrenErrorKind::Api, error.to_string())
     }
 }
@@ -988,11 +996,23 @@ mod tests {
     fn a_device_revocation_crosses_the_bridge_typed() {
         let mapped = map_sdk_error(SdkError::Api(ClientError::DeviceRevoked {
             revocation: None,
+            revocation_v2: None,
         }));
 
         assert!(matches!(mapped.kind, WarrenErrorKind::Api));
         assert_eq!(mapped.device, Some(DeviceRefusalDto::Revoked));
         assert!(mapped.ban.is_none());
+    }
+
+    #[test]
+    fn an_api_that_refuses_this_build_crosses_the_bridge_as_update_required() {
+        let mapped = map_sdk_error(SdkError::Api(ClientError::UpdateRequired));
+
+        assert!(matches!(mapped.kind, WarrenErrorKind::Api));
+        assert!(matches!(
+            mapped.fatal,
+            Some(WarrenFatalCauseDto::UpdateRequired)
+        ));
     }
 
     #[test]

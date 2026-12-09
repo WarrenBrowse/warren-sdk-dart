@@ -73,7 +73,7 @@ class WarrenRustBridge extends BaseEntrypoint<WarrenRustBridgeApi,
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -87313362;
+  int get rustContentHash => -957139432;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -212,6 +212,9 @@ abstract class WarrenRustBridgeApi extends BaseApi {
 
   Stream<ConnectionStateDto> crateApiDatapathWarrenSessionFrbStates(
       {required WarrenSessionFrb that});
+
+  Future<AccountPublicKeys> crateApiIdentityAccountPublicKeysFromMnemonic(
+      {required String mnemonic});
 
   Future<String> crateApiIdentityAddressFromMnemonic(
       {required String mnemonic});
@@ -1317,7 +1320,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       );
 
   @override
-  Future<String> crateApiIdentityAddressFromMnemonic(
+  Future<AccountPublicKeys> crateApiIdentityAccountPublicKeysFromMnemonic(
       {required String mnemonic}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
@@ -1325,6 +1328,32 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_String(mnemonic, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 35, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_account_public_keys,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiIdentityAccountPublicKeysFromMnemonicConstMeta,
+      argValues: [mnemonic],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiIdentityAccountPublicKeysFromMnemonicConstMeta =>
+      const TaskConstMeta(
+        debugName: "account_public_keys_from_mnemonic",
+        argNames: ["mnemonic"],
+      );
+
+  @override
+  Future<String> crateApiIdentityAddressFromMnemonic(
+      {required String mnemonic}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(mnemonic, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 36, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1348,7 +1377,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 36, port: port_);
+            funcId: 37, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1384,7 +1413,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         sse_encode_u_64(timestamp, serializer);
         sse_encode_String(nonceHex, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 37, port: port_);
+            funcId: 38, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_signed_request,
@@ -1416,7 +1445,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(address, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 38, port: port_);
+            funcId: 39, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1440,7 +1469,7 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(publicKeyHex, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 39, port: port_);
+            funcId: 40, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1607,6 +1636,18 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as String;
+  }
+
+  @protected
+  AccountPublicKeys dco_decode_account_public_keys(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return AccountPublicKeys(
+      loginPublicKeyHex: dco_decode_String(arr[0]),
+      anchorPublicKeyHex: dco_decode_String(arr[1]),
+    );
   }
 
   @protected
@@ -2183,6 +2224,17 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
     return utf8.decoder.convert(inner);
+  }
+
+  @protected
+  AccountPublicKeys sse_decode_account_public_keys(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_loginPublicKeyHex = sse_decode_String(deserializer);
+    var var_anchorPublicKeyHex = sse_decode_String(deserializer);
+    return AccountPublicKeys(
+        loginPublicKeyHex: var_loginPublicKeyHex,
+        anchorPublicKeyHex: var_anchorPublicKeyHex);
   }
 
   @protected
@@ -2909,6 +2961,14 @@ class WarrenRustBridgeApiImpl extends WarrenRustBridgeApiImplPlatform
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_account_public_keys(
+      AccountPublicKeys self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.loginPublicKeyHex, serializer);
+    sse_encode_String(self.anchorPublicKeyHex, serializer);
   }
 
   @protected

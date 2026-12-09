@@ -81,6 +81,33 @@ void main() {
     }
   });
 
+  // Frozen by decision D15: the account keys a recovery phrase derives.
+  test('one_mnemonic_derives_the_vector_composite_and_anchor_public_keys',
+      () async {
+    final derivation = jsonDecode(
+      File('../../vectors/key_derivation_v1.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final cases = derivation['vectors'] as List;
+    expect(cases, isNotEmpty);
+
+    for (final entry in cases) {
+      final v = entry as Map<String, dynamic>;
+      final keys = await WarrenSdkFfi().accountPublicKeys(
+        v['mnemonic'] as String,
+      );
+      expect(
+        keys.loginPublicKeyHex,
+        (v['composite'] as Map<String, dynamic>)['public_key_hex'],
+        reason: '${v['name']}: composite login key',
+      );
+      expect(
+        keys.anchorPublicKeyHex,
+        (v['account_anchor'] as Map<String, dynamic>)['public_key_hex'],
+        reason: '${v['name']}: account anchor',
+      );
+    }
+  });
+
   group('generate round-trips through the engine', () {
     test('fresh mnemonic derives a wb address that decodes and re-encodes',
         () async {

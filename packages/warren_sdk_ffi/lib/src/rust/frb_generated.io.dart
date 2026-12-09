@@ -110,6 +110,9 @@ abstract class WarrenRustBridgeApiImplPlatform
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountPublicKeys dco_decode_account_public_keys(dynamic raw);
+
+  @protected
   BanReasonDto dco_decode_ban_reason_dto(dynamic raw);
 
   @protected
@@ -362,6 +365,10 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  AccountPublicKeys sse_decode_account_public_keys(
+      SseDeserializer deserializer);
 
   @protected
   BanReasonDto sse_decode_ban_reason_dto(SseDeserializer deserializer);
@@ -634,6 +641,10 @@ abstract class WarrenRustBridgeApiImplPlatform
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_account_public_keys(
+      AccountPublicKeys self, SseSerializer serializer);
 
   @protected
   void sse_encode_ban_reason_dto(BanReasonDto self, SseSerializer serializer);

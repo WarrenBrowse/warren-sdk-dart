@@ -129,6 +129,21 @@ class WarrenSdkFfi extends WarrenSdkPlatform {
         () => rust.ss58Decode(address: address),
       );
 
+  /// The public keys of the account key set [mnemonic] derives: the
+  /// composite login key and the account anchor, hex-encoded. Pinned by the
+  /// shared `key_derivation_v1` golden vectors. Throws a
+  /// [WarrenIdentityError] if the phrase is not valid BIP39.
+  Future<({String loginPublicKeyHex, String anchorPublicKeyHex})>
+      accountPublicKeys(String mnemonic) =>
+          _identityCall('identity/account-keys', () async {
+            final keys =
+                await rust.accountPublicKeysFromMnemonic(mnemonic: mnemonic);
+            return (
+              loginPublicKeyHex: keys.loginPublicKeyHex,
+              anchorPublicKeyHex: keys.anchorPublicKeyHex,
+            );
+          });
+
   /// Signs a Warren API request deterministically from a 32-byte seed (hex).
   ///
   /// Low-level conformance and utility surface; production signing happens

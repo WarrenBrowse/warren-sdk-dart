@@ -1093,6 +1093,9 @@ fn map_sdk_error(error: SdkError) -> Event {
         // verdict: neither a redial nor another exit helps.
         SdkError::Api(ClientError::DeviceRevoked { .. }) => Some(WireFatalCause::DeviceRevoked),
         SdkError::Api(ClientError::DeviceLimitReached) => Some(WireFatalCause::DeviceLimit),
+        // The API refuses this build's authentication for the account: only
+        // an update of the app ends it.
+        SdkError::Api(ClientError::UpdateRequired) => Some(WireFatalCause::UpdateRequired),
         // The supervisor stopped the first session on the engine's verdict.
         SdkError::FirstSession(_) => error.retryability().fatal_cause().map(WireFatalCause::from),
         _ => None,
@@ -2167,11 +2170,21 @@ mod error_mapping_tests {
     fn a_revocation_on_dial_crosses_the_ipc_as_its_cause() {
         let event = map_sdk_error(SdkError::Api(ClientError::DeviceRevoked {
             revocation: None,
+            revocation_v2: None,
         }));
 
         let json = serde_json::to_value(&event).expect("event json");
         assert_eq!(json["kind"], "api");
         assert_eq!(json["fatalCause"], "deviceRevoked");
+    }
+
+    #[test]
+    fn an_api_that_refuses_this_build_crosses_the_ipc_as_update_required() {
+        let event = map_sdk_error(SdkError::Api(ClientError::UpdateRequired));
+
+        let json = serde_json::to_value(&event).expect("event json");
+        assert_eq!(json["kind"], "api");
+        assert_eq!(json["fatalCause"], "updateRequired");
     }
 
     #[test]

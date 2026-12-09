@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -87313362;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -957139432;
 
 // Section: executor
 
@@ -1972,6 +1972,42 @@ fn wire__crate__api__datapath__WarrenSessionFrb_states_impl(
         },
     )
 }
+fn wire__crate__api__identity__account_public_keys_from_mnemonic_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "account_public_keys_from_mnemonic",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_mnemonic = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::identity::account_public_keys_from_mnemonic(api_mnemonic)?;
+                        Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__identity__address_from_mnemonic_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2311,6 +2347,18 @@ impl SseDecode for String {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <Vec<u8>>::sse_decode(deserializer);
         return String::from_utf8(inner).unwrap();
+    }
+}
+
+impl SseDecode for crate::api::identity::AccountPublicKeys {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_loginPublicKeyHex = <String>::sse_decode(deserializer);
+        let mut var_anchorPublicKeyHex = <String>::sse_decode(deserializer);
+        return crate::api::identity::AccountPublicKeys {
+            login_public_key_hex: var_loginPublicKeyHex,
+            anchor_public_key_hex: var_anchorPublicKeyHex,
+        };
     }
 }
 
@@ -3107,16 +3155,22 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__identity__address_from_mnemonic_impl(
+        35 => wire__crate__api__identity__account_public_keys_from_mnemonic_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__identity__generate_mnemonic_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__identity__sign_request_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__identity__ss58_decode_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__identity__ss58_encode_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__identity__address_from_mnemonic_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        37 => wire__crate__api__identity__generate_mnemonic_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__identity__sign_request_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__identity__ss58_decode_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__identity__ss58_encode_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3185,6 +3239,27 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<WarrenSessionFrb>> for WarrenS
     }
 }
 
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::identity::AccountPublicKeys {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.login_public_key_hex.into_into_dart().into_dart(),
+            self.anchor_public_key_hex.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::identity::AccountPublicKeys
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::identity::AccountPublicKeys>
+    for crate::api::identity::AccountPublicKeys
+{
+    fn into_into_dart(self) -> crate::api::identity::AccountPublicKeys {
+        self
+    }
+}
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::datapath::BanReasonDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -3823,6 +3898,14 @@ impl SseEncode for String {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<u8>>::sse_encode(self.into_bytes(), serializer);
+    }
+}
+
+impl SseEncode for crate::api::identity::AccountPublicKeys {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.login_public_key_hex, serializer);
+        <String>::sse_encode(self.anchor_public_key_hex, serializer);
     }
 }
 

@@ -21,6 +21,13 @@ Future<String> addressFromMnemonic({required String mnemonic}) =>
     WarrenRustBridge.instance.api
         .crateApiIdentityAddressFromMnemonic(mnemonic: mnemonic);
 
+/// Derives the public keys of the account key set a mnemonic yields
+/// (`vectors/key_derivation_v1.json`). Errors are redacted.
+Future<AccountPublicKeys> accountPublicKeysFromMnemonic(
+        {required String mnemonic}) =>
+    WarrenRustBridge.instance.api
+        .crateApiIdentityAccountPublicKeysFromMnemonic(mnemonic: mnemonic);
+
 /// Encodes a 32-byte public key (hex) to its SS58 `wb...` address.
 Future<String> ss58Encode({required String publicKeyHex}) =>
     WarrenRustBridge.instance.api
@@ -51,6 +58,32 @@ Future<SignedRequest> signRequest(
         body: body,
         timestamp: timestamp,
         nonceHex: nonceHex);
+
+/// The public keys of an account's post-quantum key set, what its
+/// registration names. Nothing secret.
+class AccountPublicKeys {
+  /// The login key (the contract's wallet composite), hex-encoded.
+  final String loginPublicKeyHex;
+
+  /// The account anchor (the contract's hash-based anchor), hex-encoded.
+  final String anchorPublicKeyHex;
+
+  const AccountPublicKeys({
+    required this.loginPublicKeyHex,
+    required this.anchorPublicKeyHex,
+  });
+
+  @override
+  int get hashCode => loginPublicKeyHex.hashCode ^ anchorPublicKeyHex.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountPublicKeys &&
+          runtimeType == other.runtimeType &&
+          loginPublicKeyHex == other.loginPublicKeyHex &&
+          anchorPublicKeyHex == other.anchorPublicKeyHex;
+}
 
 /// Authentication material for a signed Warren API request.
 ///

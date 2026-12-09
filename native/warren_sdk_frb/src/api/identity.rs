@@ -44,6 +44,31 @@ pub fn address_from_mnemonic(mnemonic: String) -> Result<String> {
     address.map_err(|_| anyhow!("invalid mnemonic"))
 }
 
+/// The public keys of an account's post-quantum key set, what its
+/// registration names. Nothing secret.
+pub struct AccountPublicKeys {
+    /// The login key (the contract's wallet composite), hex-encoded.
+    pub login_public_key_hex: String,
+    /// The account anchor (the contract's hash-based anchor), hex-encoded.
+    pub anchor_public_key_hex: String,
+}
+
+/// Derives the public keys of the account key set a mnemonic yields
+/// (`vectors/key_derivation_v1.json`). Errors are redacted.
+pub fn account_public_keys_from_mnemonic(mnemonic: String) -> Result<AccountPublicKeys> {
+    let mut mnemonic = mnemonic;
+    let identity = WarrenIdentity::from_mnemonic(&mnemonic);
+    mnemonic.zeroize();
+    let identity = identity.map_err(|_| anyhow!("invalid mnemonic"))?;
+    let keys = identity
+        .account_keys()
+        .ok_or_else(|| anyhow!("invalid mnemonic"))?;
+    Ok(AccountPublicKeys {
+        login_public_key_hex: hex::encode(keys.login_public_key().as_bytes()),
+        anchor_public_key_hex: hex::encode(keys.anchor_public_key().as_bytes()),
+    })
+}
+
 /// Encodes a 32-byte public key (hex) to its SS58 `wb...` address.
 pub fn ss58_encode(public_key_hex: String) -> Result<String> {
     let bytes = hex::decode(&public_key_hex).map_err(|_| anyhow!("public key is not valid hex"))?;
