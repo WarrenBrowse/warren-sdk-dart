@@ -47,6 +47,7 @@ pub const ANCHORS_FILE: &str = "anchors";
 
 /// The file beside [`ANCHORS_FILE`] that keeps the `/v3` routes the clients
 /// verified a document from, the name the SDK's store gives it.
+#[cfg(test)]
 pub const MARKS_FILE: &str = "anchors.v3-seen";
 
 /// Opens the anchor store in `dir`, creating `dir` with mode 0700 when it is
@@ -56,10 +57,12 @@ pub const MARKS_FILE: &str = "anchors.v3-seen";
 ///
 /// A directory above `dir` another account can rearrange; `dir` cannot be
 /// created or opened, is a link, is not [private](state_dir_is_private) to
-/// `euid`, or does not hold the store (an anchor or marks file it cannot
-/// read, a marks file ([`MARKS_FILE`]) that does not parse, named in the
-/// error, a directory that takes no file). The daemon then refuses to start: started
-/// on a store in memory, it would forget its marks at its next restart.
+/// `euid`, or does not hold the store (an anchor file it cannot read, a
+/// directory that takes no file). The daemon then refuses to start: started
+/// on a store in memory, it would forget its marks at its next restart. A
+/// marks file (`anchors.v3-seen`) that is damaged, empty or cannot be read
+/// stops nothing: the SDK's store heals it to every `/v3` document route
+/// marked and rewrites it in that form, which drops no mark it held.
 pub fn claim_anchor_store(dir: &Path, euid: u32) -> Result<Arc<dyn AnchorStore>> {
     let dir = &held_path(dir, euid)?;
     create_dir_if_missing(dir)?;
@@ -77,24 +80,11 @@ pub fn claim_anchor_store(dir: &Path, euid: u32) -> Result<Arc<dyn AnchorStore>>
          no other account can open (mode 0700)",
         dir.display()
     );
-    let store = FileAnchorStore::new(dir.join(ANCHORS_FILE)).map_err(|error| {
-        // The store refuses a marks file it cannot parse rather than start
-        // with no mark, and leaves it as it is: name it, so the operator
-        // knows which file holds the daemon back.
-        let context = if error.kind() == io::ErrorKind::InvalidData {
-            format!(
-                "the /v3 marks file {} does not parse; it is left as it is and the daemon \
-                 refuses to start without the marks it held (`warrend revert` restores the \
-                 network without a daemon)",
-                dir.join(MARKS_FILE).display()
-            )
-        } else {
-            format!(
-                "the state directory {} cannot hold the anchor store",
-                dir.display()
-            )
-        };
-        anyhow::Error::new(error).context(context)
+    let store = FileAnchorStore::new(dir.join(ANCHORS_FILE)).with_context(|| {
+        format!(
+            "the state directory {} cannot hold the anchor store",
+            dir.display()
+        )
     })?;
     Ok(Arc::new(store))
 }
@@ -289,31 +279,44 @@ mod tests {
         };
         let message = format!("{error:#}");
         assert!(
-            !message.contains(MARKS_FILE),
-            "only a marks file that does not parse is named: {message}"
+            message.contains("cannot hold the anchor store"),
+            "{message}"
         );
     }
 
     #[test]
-    fn a_state_directory_whose_marks_file_does_not_parse_is_refused_naming_it() {
-        let scratch = Scratch::new("marks");
-        let dir = scratch.0.join("state");
-        std::fs::create_dir(&dir).expect("state dir");
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-        let marks = dir.join(MARKS_FILE);
-        std::fs::write(&marks, "not the marks").expect("a damaged marks file");
+    fn a_state_directory_whose_marks_file_is_damaged_heals_to_every_route_marked() {
+        for how in ["unparsable", "another shape", "zero-length", "unreadable"] {
+            let scratch = Scratch::new("marks");
+            let dir = scratch.0.join("state");
+            std::fs::create_dir(&dir).expect("state dir");
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+            let marks = dir.join(MARKS_FILE);
+            match how {
+                "unparsable" => std::fs::write(&marks, "not the marks"),
+                "another shape" => std::fs::write(&marks, r#"{"beta":"/v3/exits"}"#),
+                "zero-length" => std::fs::write(&marks, ""),
+                _ => std::fs::write(&marks, "not the marks").and_then(|()| {
+                    std::fs::set_permissions(&marks, std::fs::Permissions::from_mode(0o000))
+                }),
+            }
+            .expect("a damaged marks file");
 
-        let Err(error) = claim_anchor_store(&dir, euid()) else {
-            panic!("a damaged marks file was taken for no marks");
-        };
+            let claimed = claim_anchor_store(&dir, euid());
 
-        let message = format!("{error:#}");
-        assert!(message.contains(MARKS_FILE), "{message}");
-        assert!(message.contains("does not parse"), "{message}");
-        assert_eq!(
-            std::fs::read_to_string(&marks).expect("still there"),
-            "not the marks",
-            "the damaged file is left as it is"
-        );
+            let anchors = match claimed {
+                Ok(anchors) => anchors,
+                Err(error) => panic!("{how}: the daemon refused its state: {error:#}"),
+            };
+            assert!(anchors.load_seen("any scope").is_all(), "{how}");
+            let rewritten: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&marks).expect("rewritten"))
+                    .unwrap_or_else(|e| panic!("{how}: the healed file does not parse: {e}"));
+            assert_eq!(
+                rewritten,
+                serde_json::json!({ "all_routes_marked": true }),
+                "{how}"
+            );
+        }
     }
 }

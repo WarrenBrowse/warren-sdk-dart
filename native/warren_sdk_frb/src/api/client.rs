@@ -573,32 +573,24 @@ fn keep_state(
 /// The store the client keeps its anchors in: the file in `state_dir`, so a
 /// restarted client verifies under the generation it reached and still
 /// refuses a `404` on a `/v3` route it verified a document from. Without a
-/// state directory the store is the process's memory. An anchor or marks
-/// file that exists and cannot be read, a marks file (`anchors.v3-seen`) that
-/// does not parse, which the store leaves as it is and the error names, or a
-/// directory that takes no file, is refused as the other state files are:
-/// started from memory instead, the client would lose its marks and read a
-/// legacy route again on a `404`.
+/// state directory the store is the process's memory. A marks file
+/// (`anchors.v3-seen`) that is damaged, empty or cannot be read does not
+/// refuse the client: the SDK's store heals it to every `/v3` document route
+/// marked and rewrites it in that form, so a `404` on any document route is
+/// refused from then on. The store's one `tracing` warning about it is not
+/// collected here: this crate installs no subscriber. An anchor file that
+/// exists and cannot be read, or a directory that takes no file, is refused
+/// as the other state files are: started from memory instead, the client
+/// would lose its marks and read a legacy route again on a `404`.
 fn anchor_store(
     state_dir: Option<&std::path::Path>,
 ) -> Result<Arc<dyn AnchorStore>, WarrenFfiError> {
     Ok(match state_dir {
-        Some(dir) => Arc::new(FileAnchorStore::new(dir.join(ANCHORS_FILE)).map_err(|e| {
-            // A marks file that does not parse is named, as the engine's
-            // own FFI names it, so a host can deal with that one file and
-            // keep the rest of the state beside it.
-            if e.kind() == std::io::ErrorKind::InvalidData {
-                err(
-                    WarrenErrorKind::Api,
-                    "the /v3 marks file anchors.v3-seen in the persistence state directory \
-                     does not parse",
-                )
-            } else {
-                err(
-                    WarrenErrorKind::Api,
-                    "persistence state directory is not usable",
-                )
-            }
+        Some(dir) => Arc::new(FileAnchorStore::new(dir.join(ANCHORS_FILE)).map_err(|_| {
+            err(
+                WarrenErrorKind::Api,
+                "persistence state directory is not usable",
+            )
         })?),
         None => Arc::new(InMemoryAnchorStore::default()),
     })
@@ -1414,9 +1406,11 @@ mod documents_v3_tests {
             .subject();
         // A route a client created earlier over this directory verified a
         // document from.
+        let mut seen = warren_sdk::api::V3Seen::new();
+        seen.restore(&["/v3/exits"]);
         warren_sdk::FileAnchorStore::new(dir.path().join(ANCHORS_FILE))
             .expect("the anchor file")
-            .store_seen(&scope, &["/v3/exits".to_owned()]);
+            .store_seen(&scope, &seen);
 
         let created = WarrenClientFrb::create(
             generate_mnemonic(),
@@ -1437,6 +1431,10 @@ mod documents_v3_tests {
         };
         let anchors = client.inner.api().followed_anchors().expect("beta's");
         assert!(anchors.v3_seen().is_seen("/v3/exits"));
+        assert!(
+            !anchors.v3_seen().is_seen("/v3/tokens/keys"),
+            "a healthy marks file healed to every route marked"
+        );
     }
 
     #[tokio::test]
@@ -1463,46 +1461,120 @@ mod documents_v3_tests {
         };
         assert!(matches!(error.kind, WarrenErrorKind::Api));
         assert!(
-            error.message.contains("state directory") && !error.message.contains("v3-seen"),
+            error.message.contains("state directory"),
             "{}",
             error.message
         );
     }
 
+    /// The marks file of a store kept in `dir`.
+    fn marks_file(dir: &std::path::Path) -> std::path::PathBuf {
+        dir.join(format!("{ANCHORS_FILE}.v3-seen"))
+    }
+
+    /// Damages the marks file in `dir` as `how` names: bytes that are not
+    /// JSON, JSON of another shape, no byte at all, or bytes this account
+    /// cannot read (mode 0: as root, or off unix, they read, and the case is
+    /// the unparsable one).
+    fn damage_marks(dir: &std::path::Path, how: &str) {
+        let marks = marks_file(dir);
+        match how {
+            "unparsable" => std::fs::write(&marks, "not the marks").unwrap(),
+            "another shape" => std::fs::write(&marks, r#"{"beta":"/v3/exits"}"#).unwrap(),
+            "zero-length" => std::fs::write(&marks, "").unwrap(),
+            "unreadable" => {
+                std::fs::write(&marks, "not the marks").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&marks, std::fs::Permissions::from_mode(0o000))
+                        .unwrap();
+                }
+            }
+            other => panic!("no such damage: {other}"),
+        }
+    }
+
+    const DAMAGES: [&str; 4] = ["unparsable", "another shape", "zero-length", "unreadable"];
+
+    /// What a healed marks file holds: every route of every environment
+    /// marked, the form the SDK's store writes.
+    fn every_route_marked() -> serde_json::Value {
+        serde_json::json!({ "all_routes_marked": true })
+    }
+
     #[tokio::test]
-    async fn a_bridge_client_whose_marks_file_does_not_parse_is_refused() {
-        let dir = state_dir();
-        let marks = dir.path().join(format!("{ANCHORS_FILE}.v3-seen"));
-        std::fs::write(&marks, "not the marks").unwrap();
+    async fn a_bridge_client_created_over_a_damaged_marks_file_heals_to_every_route_marked() {
+        for how in DAMAGES {
+            let dir = state_dir();
+            damage_marks(dir.path(), how);
 
-        let refused = WarrenClientFrb::create(
-            generate_mnemonic(),
-            BASE.to_owned(),
-            Vec::new(),
-            first(Environment::Beta.server_pubkeys_hex()).to_owned(),
-            None,
-            false,
-            None,
-            false,
-            Some(dir.path().to_string_lossy().into_owned()),
-            None,
-        )
-        .await;
+            let created = WarrenClientFrb::create(
+                generate_mnemonic(),
+                BASE.to_owned(),
+                Vec::new(),
+                first(Environment::Beta.server_pubkeys_hex()).to_owned(),
+                None,
+                false,
+                None,
+                false,
+                Some(dir.path().to_string_lossy().into_owned()),
+                None,
+            )
+            .await;
 
-        let Err(error) = refused else {
-            panic!("a damaged marks file was taken for no marks");
-        };
-        assert!(matches!(error.kind, WarrenErrorKind::Api));
+            let client = match created {
+                Ok(client) => client,
+                Err(error) => panic!("{how}: the client was refused: {}", error.message),
+            };
+            let seen = client
+                .inner
+                .api()
+                .followed_anchors()
+                .expect("beta's")
+                .v3_seen();
+            for route in ["/v3/exits", "/v3/tokens/keys"] {
+                assert!(seen.is_seen(route), "{how}: {route} is not marked");
+            }
+            assert!(
+                !seen.is_seen(SUCCESSION),
+                "{how}: a succession route was marked"
+            );
+            let rewritten: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(marks_file(dir.path())).unwrap())
+                    .unwrap_or_else(|e| panic!("{how}: the healed file does not parse: {e}"));
+            assert_eq!(rewritten, every_route_marked(), "{how}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_over_a_damaged_marks_file_refuses_a_later_404_on_a_v3_route() {
+        let (dir, server) = (state_dir(), key(1));
+        // The control: the same client with no marks file reads the legacy
+        // route on that 404.
+        let (fresh, unmarked) = (state_dir(), Routes::default());
+        unmarked.serve("/v3/exits", 404, "not found");
+        let _ = client(&unmarked, fresh.path(), &server).fetch_exits().await;
         assert!(
-            error.message.contains("state directory") && error.message.contains("anchors.v3-seen"),
-            "{}",
-            error.message
+            unmarked.asked("/v2/exits"),
+            "no fallback to measure against"
         );
-        assert_eq!(
-            std::fs::read_to_string(&marks).unwrap(),
-            "not the marks",
-            "the damaged file is left as it is"
+
+        damage_marks(dir.path(), "unparsable");
+        let routes = Routes::default();
+        routes.serve("/v3/exits", 404, "not found");
+
+        let fetched = client(&routes, dir.path(), &server).fetch_exits().await;
+
+        assert!(
+            matches!(
+                fetched,
+                Err(SdkError::Api(ClientError::DocumentWithdrawn { .. }))
+            ),
+            "{:?}",
+            fetched.err()
         );
+        assert!(!routes.asked("/v2/exits"), "the legacy route was read");
     }
 
     /// The first key of `table`, an environment the contract provisions.

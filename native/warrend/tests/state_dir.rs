@@ -59,32 +59,23 @@ fn the_daemon_refuses_a_state_directory_other_accounts_can_open() {
 }
 
 #[test]
-fn the_daemon_refuses_a_marks_file_that_does_not_parse_and_names_it() {
-    use std::io::Read;
-
+fn the_daemon_starts_over_a_damaged_marks_file_and_heals_it_to_every_route_marked() {
     let dir = scratch_dir("state-marks");
     let socket = dir.join("d.sock");
     let state = default_state_dir(&socket);
     std::fs::create_dir(&state).expect("state dir");
     set_mode(&state, 0o700);
-    std::fs::write(state.join("anchors.v3-seen"), "not the marks").expect("damaged marks");
+    let marks = state.join("anchors.v3-seen");
+    std::fs::write(&marks, "not the marks").expect("damaged marks");
 
     let mut daemon = spawn_daemon(&socket, Launch::default());
-    let status = wait_for_exit(&mut daemon);
-    let mut stderr = String::new();
-    if let Some(mut pipe) = daemon.stderr.take() {
-        pipe.read_to_string(&mut stderr).ok();
-    }
-    let bound = std::fs::symlink_metadata(&socket).is_ok();
+    let listening = wait_for_listening(&mut daemon);
+    let healed = std::fs::read(&marks);
+    stop(&mut daemon);
     std::fs::remove_dir_all(&dir).ok();
 
-    assert!(
-        status.is_some_and(|status| !status.success()),
-        "the daemon must refuse to start: {status:?}"
-    );
-    assert!(!bound, "the daemon served a socket without its marks");
-    assert!(
-        stderr.contains("anchors.v3-seen") && stderr.contains("does not parse"),
-        "the refusal must name the file: {stderr}"
-    );
+    assert!(listening, "the daemon refused to start over damaged marks");
+    let healed: serde_json::Value =
+        serde_json::from_slice(&healed.expect("the marks file")).expect("the healed file parses");
+    assert_eq!(healed, serde_json::json!({ "all_routes_marked": true }));
 }

@@ -1535,12 +1535,12 @@ mod tests {
         fn store(&self, reached: &warren_sdk::product::AnchorSuccessionChain) {
             self.store.store(reached);
         }
-        fn load_seen(&self, scope: &str) -> Vec<String> {
+        fn load_seen(&self, scope: &str) -> warren_sdk::api::V3Seen {
             self.read.lock().unwrap().push(scope.to_owned());
             self.store.load_seen(scope)
         }
-        fn store_seen(&self, scope: &str, routes: &[String]) {
-            self.store.store_seen(scope, routes);
+        fn store_seen(&self, scope: &str, seen: &warren_sdk::api::V3Seen) {
+            self.store.store_seen(scope, seen);
         }
     }
 
@@ -1562,7 +1562,9 @@ mod tests {
     async fn a_route_marked_before_a_connect_stays_marked_for_the_next_one() {
         // A route a client of an earlier connect verified a document from.
         let anchors = memory_anchors();
-        anchors.store_seen(&beta_scope(), &["/v3/tokens/keys".to_owned()]);
+        let mut seen = warren_sdk::api::V3Seen::new();
+        seen.restore(&["/v3/tokens/keys"]);
+        anchors.store_seen(&beta_scope(), &seen);
 
         let request: Request = serde_json::from_slice(&beta_configure_frame()).expect("configure");
         let mut session = Session::new(anchors);
@@ -2740,6 +2742,53 @@ mod restart_tests {
             ),
             "{:?}",
             restarted.err()
+        );
+        assert!(!routes.asked("/v2/exits"), "the legacy route was read");
+    }
+
+    #[tokio::test]
+    async fn a_daemon_started_over_a_damaged_marks_file_refuses_a_later_404_on_a_v3_route() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch =
+            Scratch(std::env::temp_dir().join(format!("warrend-healed-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&scratch.0);
+        std::fs::create_dir(&scratch.0).expect("scratch dir");
+        std::fs::set_permissions(&scratch.0, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod");
+        // The control: a daemon over a state directory with no marks file
+        // gives a client that reads the legacy route on that 404.
+        let unmarked = Routes::default();
+        unmarked.serve("/v3/exits", 404, "not found");
+        let _ = beta_client(daemon_started_over(&scratch.0.join("fresh")))
+            .build_with_transport(unmarked.clone())
+            .expect("build")
+            .fetch_exits()
+            .await;
+        assert!(
+            unmarked.asked("/v2/exits"),
+            "no fallback to measure against"
+        );
+
+        let dir = scratch.0.join("state");
+        std::fs::create_dir(&dir).expect("state dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        std::fs::write(dir.join(state_dir::MARKS_FILE), "not the marks").expect("damaged marks");
+        let routes = Routes::default();
+        routes.serve("/v3/exits", 404, "not found");
+
+        let fetched = beta_client(daemon_started_over(&dir))
+            .build_with_transport(routes.clone())
+            .expect("build")
+            .fetch_exits()
+            .await;
+
+        assert!(
+            matches!(
+                fetched,
+                Err(SdkError::Api(ClientError::DocumentWithdrawn { .. }))
+            ),
+            "{:?}",
+            fetched.err()
         );
         assert!(!routes.asked("/v2/exits"), "the legacy route was read");
     }

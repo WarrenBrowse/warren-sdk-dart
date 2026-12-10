@@ -15,7 +15,7 @@ path = "src/main.rs"
 # Pinned by rev to carry the socket-marked control-plane transport: the
 # `marked-transport` feature tags warrend's control-plane HTTP client with the
 # Warren tunnel fwmark, so the tightened `meta mark` connecting guard permits it.
-warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "db07d637b726dbc092e65eab66f57833fb186ece", features = [
+warren-sdk = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "b1a95b6045df1e47ddef217aef82095f70ce83ef", features = [
     "experimental-tun",
     "marked-transport",
 ] }
@@ -58,12 +58,12 @@ zeroize = "1"
 [dev-dependencies]
 # The engine's fake token exit and issuer, at the engine rev the crate pins,
 # so a test reads which setup request the daemon's client sends.
-warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "db07d637b726dbc092e65eab66f57833fb186ece" }
+warren-test-support = { git = "https://github.com/WarrenBrowse/warren-sdk-rs.git", rev = "b1a95b6045df1e47ddef217aef82095f70ce83ef" }
 ed25519-dalek = "2"
 # Sign the `/v3` relay list a client of the daemon verifies before a restart,
 # with the contract the SDK pins (the patch below resolves it to the sibling).
-warren-contract = { git = "https://github.com/WarrenBrowse/warren-contract.git", rev = "ad4ca5ad18e28dce10bf743ba96e28c4a401d76e" }
-warren-discovery-core = { git = "https://github.com/WarrenBrowse/warren-contract.git", rev = "ad4ca5ad18e28dce10bf743ba96e28c4a401d76e" }
+warren-contract = { git = "https://github.com/WarrenBrowse/warren-contract.git", rev = "cb4a5ca193daab2d8021c8c278affd7865df2711" }
+warren-discovery-core = { git = "https://github.com/WarrenBrowse/warren-contract.git", rev = "cb4a5ca193daab2d8021c8c278affd7865df2711" }
 
 [patch."https://github.com/WarrenBrowse/warrenguard.git"]
 warrenguard-backoff = { path = "../../../warrenguard/crates/warrenguard-backoff" }
