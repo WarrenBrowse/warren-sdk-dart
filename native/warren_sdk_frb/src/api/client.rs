@@ -1319,6 +1319,7 @@ mod documents_v3_tests {
             signed_at: now - 60,
             expires_at: now + 3600,
             evicted: Vec::new(),
+            seal_rotations: Vec::new(),
         };
         serde_json::to_string(&sign_relay_list_v3(&list, &[signer]).unwrap()).unwrap()
     }
