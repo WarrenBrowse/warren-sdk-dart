@@ -34,17 +34,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       # `cargo tree` resolves both crates against the engine they pin, with the
       # siblings ci.yml's engine jobs lay out. cargo audit and osv-scanner read
       # the locks alone.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: ./.github/actions/setup-engine-build
         with:
           token: ${{ secrets.VECTORS_TOKEN }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-audit
       - name: Install osv-scanner

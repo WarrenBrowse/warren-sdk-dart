@@ -23,12 +23,12 @@ jobs:
     name: rooted system-VPN TUN in a netns
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Repo-level PAT: see ci.yml (org secrets do not resolve in runs).
           token: ${{ secrets.VECTORS_TOKEN }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: subosito/flutter-action@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # Pinned to the fvm-pinned version (.fvmrc) for reproducible CI.
           flutter-version: 3.44.2
@@ -41,7 +41,7 @@ jobs:
       - uses: ./.github/actions/setup-engine-build
         with:
           token: ${{ secrets.VECTORS_TOKEN }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             native/warren_sdk_frb
