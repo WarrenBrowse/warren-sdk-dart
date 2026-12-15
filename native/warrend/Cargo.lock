@@ -3223,7 +3223,7 @@ dependencies = [
 [[package]]
 name = "warren-api"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "bytes",
  "crypto-bigint",
@@ -3283,7 +3283,7 @@ dependencies = [
 [[package]]
 name = "warren-daita"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "warrenguard-daita",
 ]
@@ -3291,7 +3291,7 @@ dependencies = [
 [[package]]
 name = "warren-discovery"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -3323,7 +3323,7 @@ dependencies = [
 [[package]]
 name = "warren-identity"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "ed25519-dalek",
  "thiserror",
@@ -3336,7 +3336,7 @@ dependencies = [
 [[package]]
 name = "warren-multihop"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "warrenguard-multihop",
 ]
@@ -3344,7 +3344,7 @@ dependencies = [
 [[package]]
 name = "warren-net"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -3370,7 +3370,7 @@ dependencies = [
 [[package]]
 name = "warren-pin-return"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "tokio",
 ]
@@ -3434,7 +3434,7 @@ dependencies = [
 [[package]]
 name = "warren-sdk"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "bytes",
  "if-addrs",
@@ -3466,7 +3466,7 @@ dependencies = [
 [[package]]
 name = "warren-test-support"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -3495,7 +3495,7 @@ dependencies = [
 [[package]]
 name = "warren-transport"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "bytes",
  "ed25519-dalek",
@@ -3523,7 +3523,7 @@ dependencies = [
 [[package]]
 name = "warren-tun"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "warrenguard-tun-device",
 ]
@@ -3531,7 +3531,7 @@ dependencies = [
 [[package]]
 name = "warren-tun-core"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "warrenguard-tun-core",
 ]
@@ -3539,7 +3539,7 @@ dependencies = [
 [[package]]
 name = "warren-wire"
 version = "0.0.1"
-source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=08b798b2b5c723a9d52605a04d6f8b42178658e2#08b798b2b5c723a9d52605a04d6f8b42178658e2"
+source = "git+https://github.com/WarrenBrowse/warren-sdk-rs.git?rev=1de6956e328d2dc62c4ec45b3dcf90367addcf02#1de6956e328d2dc62c4ec45b3dcf90367addcf02"
 dependencies = [
  "serde",
  "warrenguard-multihop",
